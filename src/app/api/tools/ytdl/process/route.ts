@@ -163,7 +163,9 @@ async function processDownload(taskId: string, options: AudioProcessOptions) {
         }
       }
 
-      if (isSpotifyUrl(task.url) || !task.url.startsWith('http')) {
+      // A YouTube link already went through yt-dlp and SaveTube: retrying yt-dlp on the
+      // same URL below only repeats the failure and hides the real reason.
+      if (existingVideoId || isSpotifyUrl(task.url) || !task.url.startsWith('http')) {
         throw new Error(lastEngineErr?.message || 'No se pudo descargar el audio tras intentar múltiples fuentes');
       }
     }

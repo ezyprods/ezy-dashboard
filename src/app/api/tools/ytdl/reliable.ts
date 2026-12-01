@@ -211,5 +211,10 @@ export async function downloadVerifiedVideo(
     console.warn(`[ytdl/reliable] SaveTube failed for ${videoId}:`, errMsg(e));
   }
 
+  if (errors.some((e) => /confirm you.re not a bot|Sign in to confirm/i.test(e))) {
+    // Datacenter IPs (Vercel) get this unless yt-dlp sends a logged-in session:
+    // the YOUTUBE_COOKIES env var has expired and must be exported again.
+    throw new Error('YouTube está bloqueando el servidor y el motor alternativo no responde. Hay que renovar las cookies de YouTube (YOUTUBE_COOKIES en Vercel).');
+  }
   throw new Error(`No se pudo obtener el audio completo (${errors.join(' | ')})`);
 }
