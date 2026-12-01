@@ -20,8 +20,9 @@ export const maxDuration = 300;
  * Estado en Drive: 00_SISTEMA/estado-descargador.json.
  */
 
-// "Me at the zoo": 19 s, el primer vídeo de YouTube; no va a desaparecer.
-const TEST_VIDEO_ID = 'jNQXAC9IVRw';
+// Una canción normal, muy vista y que no va a desaparecer. No usar "Me at the zoo"
+// (jNQXAC9IVRw): YouTube lo bloquea al servidor aunque el resto de canciones bajen bien.
+const TEST_VIDEO_ID = 'dQw4w9WgXcQ';
 const STATE_FILE = 'estado-descargador.json';
 const FOLDER_NAME = '00_SISTEMA';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
