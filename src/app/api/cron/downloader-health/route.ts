@@ -73,17 +73,15 @@ async function writeState(id: string, state: HealthState) {
 
 /** Lo que hay que hacer, según el motivo del fallo. */
 function advice(error: string): string {
-  if (/cookies de YouTube|confirm you.re not a bot|Sign in to confirm/i.test(error)) {
+  if (/PC de casa|confirm you.re not a bot|Sign in to confirm/i.test(error)) {
     return [
-      'YouTube está bloqueando el servidor: las cookies han caducado.',
+      'La descarga se hace desde el PC de casa y no está respondiendo.',
       '',
-      '1. Chrome → ventana de incógnito → youtube.com → inicia sesión (mejor con una cuenta secundaria) → abre un vídeo.',
-      '2. Extensión "Get cookies.txt LOCALLY" → Copy. Cierra la ventana de incógnito.',
-      '3. Vercel → ezyprods-dashboard → Settings → Environment Variables → YOUTUBE_COOKIES (Production) → Edit → pega → Save.',
-      '4. Vuelve a desplegar (o pídeselo a Claude) para que el servidor use las cookies nuevas.',
+      '1. Enciende el PC, comprueba que tiene internet e inicia sesión en Windows.',
+      '2. Si sigue igual, pídele a Claude que revise el programa (scripts/home-downloader.mjs, registro en scripts/home-downloader.log).',
     ].join('\n');
   }
-  return 'El motivo no es el de las cookies. Pídele a Claude que lo revise con este error.';
+  return 'Pídele a Claude que lo revise con este error.';
 }
 
 async function notify(error: string) {

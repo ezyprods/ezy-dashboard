@@ -45,3 +45,6 @@ scratch/
 test-google.js
 
 .vercel
+
+# registro del programa de descargas del PC de casa
+scripts/*.log

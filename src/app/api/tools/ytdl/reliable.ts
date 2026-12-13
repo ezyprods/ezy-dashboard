@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { ensureBinaries } from './binaries';
 import { buildCookieArgs } from './cookies';
+import { downloadViaHome, isHomeOnline } from './home';
 import { downloadWithEngines } from './engines';
 import { processAudioBuffer, AudioProcessOptions } from './processor';
 import { assertCompleteAudio, getYouTubeDurationSeconds } from './verify';
@@ -177,8 +178,8 @@ async function finish(
 }
 
 /**
- * Downloads one YouTube video as a verified, complete file:
- * yt-dlp first (best quality), SaveTube as fallback. Throws if no engine
+ * Downloads one YouTube video as a verified, complete file: the studio PC at
+ * home when it is on (YouTube doesn't block it), then yt-dlp and SaveTube here. Throws if no engine
  * produced a complete song — callers must never deliver a partial file.
  */
 export async function downloadVerifiedVideo(
@@ -187,6 +188,22 @@ export async function downloadVerifiedVideo(
   hooks: { onProgress?: (percent: number) => void; onConverting?: () => void } = {},
 ): Promise<VerifiedAudio> {
   const errors: string[] = [];
+  const homeOnline = await isHomeOnline();
+  if (homeOnline) {
+    try {
+      hooks.onProgress?.(30);
+      const home = await downloadViaHome(videoId);
+      hooks.onConverting?.();
+      const { ffmpegPath } = await ensureBinaries();
+      const expected = home.expectedSeconds || (await getYouTubeDurationSeconds(videoId));
+      const measured = await assertCompleteAudio(ffmpegPath, home.buffer, expected);
+      return await finish(home.buffer, options, ffmpegPath, expected ?? measured.decodedSeconds, measured.decodedSeconds, 'home');
+    } catch (e) {
+      errors.push(`PC de casa: ${errMsg(e)}`);
+      console.warn(`[ytdl/reliable] home failed for ${videoId}:`, errMsg(e));
+    }
+  }
+
   try {
     return await downloadUrlViaYtdlp(`https://www.youtube.com/watch?v=${videoId}`, options, {
       videoId,
@@ -212,9 +229,10 @@ export async function downloadVerifiedVideo(
   }
 
   if (errors.some((e) => /confirm you.re not a bot|Sign in to confirm/i.test(e))) {
-    // Datacenter IPs (Vercel) get this unless yt-dlp sends a logged-in session:
-    // the YOUTUBE_COOKIES env var has expired and must be exported again.
-    throw new Error('YouTube está bloqueando el servidor y el motor alternativo no responde. Hay que renovar las cookies de YouTube (YOUTUBE_COOKIES en Vercel).');
+    // Datacenter IPs (Vercel) get this; the home PC is the way around needing cookies.
+    throw new Error(homeOnline
+      ? `No se pudo descargar. ${errors[0]}`
+      : 'El PC de casa está apagado o sin internet, y YouTube bloquea la descarga desde el servidor. Enciéndelo y pulsa Reintentar.');
   }
   throw new Error(`No se pudo obtener el audio completo (${errors.join(' | ')})`);
 }
