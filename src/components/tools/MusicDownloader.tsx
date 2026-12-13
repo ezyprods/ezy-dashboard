@@ -292,15 +292,28 @@ export function MusicDownloader() {
     const downloadUrl = `/api/tools/ytdl/file?taskId=${taskId}&url=${encodeURIComponent(targetUrl)}&title=${encodeURIComponent(title)}&format=${format}`;
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        const res = await fetch(downloadUrl);
+        // Sin carpeta elegida, la canción baja directa de Drive (no gasta Vercel)
+        const dir = saveDirRef.current;
+        const res = await fetch(dir ? downloadUrl : `${downloadUrl}&direct=1`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!dir && res.headers.get('Content-Type')?.includes('application/json')) {
+          const { url } = await res.json();
+          const a = document.createElement('a');
+          a.href = url;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setSavedTo(prev => ({ ...prev, [taskId]: 'Descargas' }));
+          // Dos navegaciones seguidas se anulan entre sí en lotes grandes
+          await sleep(800);
+          return true;
+        }
         const blob = await res.blob();
         const expected = Number(res.headers.get('Content-Length') || 0);
         if (blob.size < 1024 || (expected && blob.size !== expected)) {
           throw new Error('Archivo incompleto');
         }
         const name = `${title.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim() || 'audio'}.${format}`;
-        const dir = saveDirRef.current;
         if (dir) {
           try {
             await writeToDir(dir, name, blob);

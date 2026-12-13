@@ -12,6 +12,7 @@ import {
   getSpotifyTrackMetadata,
   pickBestYouTubeMatch,
 } from '../engines';
+import { findDelivery, publishDelivery } from '../deliver';
 
 import { downloadVerifiedVideo, downloadUrlViaYtdlp } from '../reliable';
 import { AudioProcessOptions } from '../processor';
@@ -50,6 +51,21 @@ export async function GET(req: Request) {
     const task = taskId ? tasks.get(taskId) : null;
     const title = task?.title || paramTitle;
 
+    // `direct=1`: se responde con la dirección de Drive en vez de con los bytes
+    const direct = searchParams.get('direct') === '1';
+    const asLink = (url: string) => NextResponse.json({ url }, { headers: { 'Cache-Control': 'no-store' } });
+    const send = async (buffer: Buffer, name: string, headers: Record<string, string>) => {
+      if (direct) {
+        const url = await publishDelivery(buffer, name, headers['Content-Type'], taskId);
+        if (url) return asLink(url);
+      }
+      return new NextResponse(meterBuffer(buffer) as any, { headers });
+    };
+    if (direct && taskId) {
+      const url = await findDelivery(taskId);
+      if (url) return asLink(url);
+    }
+
     // 1. In-memory buffer check
     if (taskId && completedFileBuffers.has(taskId)) {
       const cached = completedFileBuffers.get(taskId)!;
@@ -57,14 +73,12 @@ export async function GET(req: Request) {
       const mimeType = cached.mimeType || MIME_TYPES[fileExt] || 'audio/mpeg';
       const cleanSafeTitle = (cached.title || title).replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim() || 'audio';
 
-      return new NextResponse(meterBuffer(cached.buffer) as any, {
-        headers: {
+      return send(cached.buffer, `${cleanSafeTitle}.${fileExt}`, {
           'Content-Type': mimeType,
           'Content-Length': cached.buffer.length.toString(),
           'Content-Disposition': contentDisposition(`${cleanSafeTitle}.${fileExt}`),
           'Cache-Control': 'public, max-age=3600',
           ...(cached.durationSeconds ? { 'X-Audio-Duration': cached.durationSeconds.toFixed(2) } : {}),
-        },
       });
     }
 
@@ -77,13 +91,11 @@ export async function GET(req: Request) {
       const buffer = await fs.promises.readFile(diskPath);
 
       if (buffer.length > 0) {
-        return new NextResponse(meterBuffer(buffer) as any, {
-          headers: {
+        return send(buffer, `${cleanSafeTitle}.${fileExt}`, {
             'Content-Type': mimeType,
             'Content-Length': buffer.length.toString(),
             'Content-Disposition': contentDisposition(`${cleanSafeTitle}.${fileExt}`),
             'Cache-Control': 'public, max-age=3600',
-          },
         });
       }
     }
@@ -140,13 +152,11 @@ export async function GET(req: Request) {
       : await downloadUrlViaYtdlp(url, options);
 
     const cleanSafeTitle = title.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim() || 'audio';
-    return new NextResponse(meterBuffer(result.buffer) as any, {
-      headers: {
+    return send(result.buffer, `${cleanSafeTitle}.${result.format}`, {
         'Content-Type': result.mimeType,
         'Content-Length': result.buffer.length.toString(),
         'Content-Disposition': contentDisposition(`${cleanSafeTitle}.${result.format}`),
         'X-Audio-Duration': result.durationSeconds.toFixed(2),
-      },
     });
 
   } catch (error: any) {

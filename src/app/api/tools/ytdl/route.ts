@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { originGuard, meterBuffer } from '@/lib/originBudget';
 import { contentDisposition } from '@/lib/serverFiles';
 import { downloadVerifiedVideo, downloadUrlViaYtdlp } from './reliable';
+import { publishDelivery } from './deliver';
 import {
   getYouTubeVideoId,
   isSpotifyUrl,
@@ -78,6 +79,9 @@ export async function GET(req: Request) {
     const result = videoId
       ? await downloadVerifiedVideo(videoId, { format: 'mp3', quality: '320' })
       : await downloadUrlViaYtdlp(rawUrl, { format: 'mp3', quality: '320' });
+
+    const direct = await publishDelivery(result.buffer, `${cleanTitle(title)}.mp3`, 'audio/mpeg');
+    if (direct) return NextResponse.redirect(direct, { status: 303, headers: { 'Cache-Control': 'no-store' } });
 
     return new NextResponse(meterBuffer(result.buffer) as any, {
       headers: {

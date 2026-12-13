@@ -32,7 +32,7 @@ async function findChild(parent: string, name: string) {
 }
 
 /** La carpeta la crea el programa del PC; si no existe, nunca se ha instalado. */
-async function queueFolder(): Promise<string | null> {
+export async function queueFolder(): Promise<string | null> {
   if (folderId) return folderId;
   const system = await findChild(DRIVE_ROOT_FOLDER_ID, '00_SISTEMA');
   const folder = system?.id ? await findChild(system.id, 'descargas-casa') : null;
