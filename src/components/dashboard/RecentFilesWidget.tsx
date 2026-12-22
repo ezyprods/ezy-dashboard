@@ -6,6 +6,7 @@ import { Play, Pause, Download, ExternalLink, FileAudio, Loader2, FolderOpen, Gl
 import { useAudioControls } from '@/lib/contexts/AudioContext';
 import { FolderExplorerModal } from './FolderExplorerModal';
 import { RealtimeCountdown } from '@/components/ui/RealtimeCountdown';
+import { formatRelativeTime } from '@/lib/utils';
 import { copyText } from '@/components/explorer/explorerUtils';
 import { useAppData, type DriveFile } from '@/lib/contexts/AppDataContext';
 
@@ -20,15 +21,13 @@ export function RecentFilesWidget() {
     if (isCurrentTrack) {
       togglePlay();
     } else {
-      if (file.url) {
-        playTrack({
-          id: file.id,
-          name: file.name,
-          artistName: 'Archivo Reciente',
-          url: file.url,
-          coverArt: undefined,
-        });
-      }
+      playTrack({
+        id: file.id,
+        name: file.name,
+        artistName: file.artistName || '',
+        url: `/api/audio/${file.id}`,
+        coverArt: undefined,
+      });
     }
   };
 
@@ -46,20 +45,6 @@ export function RecentFilesWidget() {
     if (folderId && folderId !== artistId) params.set('folderId', folderId);
     params.set('fileId', file.id);
     return `/artists/${artistId}?${params.toString()}`;
-  };
-
-  const formatTimeAgo = (dateStr: string) => {
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMins / 60);
-    const diffDays = Math.floor(diffHours / 24);
-
-    if (diffDays > 0) return `hace ${diffDays} d`;
-    if (diffHours > 0) return `hace ${diffHours} h`;
-    if (diffMins > 0) return `hace ${diffMins} m`;
-    return 'ahora mismo';
   };
 
   return (
@@ -98,6 +83,7 @@ export function RecentFilesWidget() {
                 {/* Play Button */}
                 <button
                   onClick={() => handlePlay(file)}
+                  aria-label={isThisTrackPlaying ? `Pausar ${file.name}` : `Reproducir ${file.name}`}
                   className={`w-8 h-8 shrink-0 rounded-full flex items-center justify-center transition-colors shadow-sm z-10 relative ${
                     isThisTrackPlaying 
                       ? 'bg-emerald-500 text-black shadow-[0_0_15px_rgba(16,185,129,0.3)]' 
@@ -118,7 +104,7 @@ export function RecentFilesWidget() {
                   </p>
                   <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
                     <p className="text-[10px] text-text-secondary font-medium shrink-0">
-                      {formatTimeAgo(file.modifiedTime || file.createdTime)}
+                      {formatRelativeTime(file.createdTime || file.modifiedTime)}
                     </p>
                     {artist && (
                       <>
@@ -148,6 +134,7 @@ export function RecentFilesWidget() {
                     download={file.name || 'archivo'}
                     className="w-7 h-7 flex items-center justify-center rounded-lg bg-surface hover:bg-surface-elevated text-text-secondary hover:text-text-primary transition-colors border border-border/60 shadow-sm"
                     title="Descargar"
+                    aria-label={`Descargar ${file.name}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e) => e.stopPropagation()}

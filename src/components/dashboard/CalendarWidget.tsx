@@ -1,98 +1,53 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Calendar, Loader2, AlertCircle, Plus } from 'lucide-react';
+import { CalendarOff, Loader2, Plus } from 'lucide-react';
 import { format, isToday, isTomorrow, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Button } from '@/components/ui/Button';
+import { useAppData, type CalendarEvent } from '@/lib/contexts/AppDataContext';
 
-interface CalendarEvent {
-  id: string;
-  summary: string;
-  description?: string;
-  start: string;
-  end: string;
-  htmlLink: string;
+function eventDate(event: CalendarEvent): string {
+  const date = parseISO(event.start);
+  const day = isToday(date) ? 'Hoy' : isTomorrow(date) ? 'Mañana' : format(date, 'EEE d MMM', { locale: es });
+  return event.allDay ? day : `${day}, ${format(date, 'HH:mm')}`;
 }
 
-import { useAppData } from '@/lib/contexts/AppDataContext';
-
+/** Próximos eventos de Google Calendar (la tarjeta y su título los pone el panel de inicio). */
 export function CalendarWidget() {
-  const { calendarEvents: events, calendarLoading: isLoading, calendarError: error } = useAppData();
+  const { calendarEvents: events, calendarLoading, calendarError: error } = useAppData();
 
-  const formatEventDate = (dateStr: string) => {
-    const date = parseISO(dateStr);
-    if (isToday(date)) return `Hoy, ${format(date, 'HH:mm')}`;
-    if (isTomorrow(date)) return `Mañana, ${format(date, 'HH:mm')}`;
-    return format(date, "EEEE d 'a las' HH:mm", { locale: es });
-  };
-
-  return (
-    <div className="glass rounded-xl p-6 border border-border">
-      <div className="flex items-center gap-2 mb-4">
-        <Calendar className="w-5 h-5 text-accent" />
-        <h2 className="text-lg font-semibold text-text-primary">Próximos 7 días</h2>
+  if (calendarLoading && events.length === 0) {
+    return <div className="h-full flex items-center justify-center p-4"><Loader2 className="w-5 h-5 animate-spin text-text-secondary" /></div>;
+  }
+  if (error) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center gap-3 p-4 text-center">
+        <p className="text-xs text-text-secondary">No se pudo leer Google Calendar.</p>
+        <Button onClick={() => { window.location.href = '/api/auth/google-token'; }} variant="outline" size="sm">Volver a conectar</Button>
       </div>
-
-      {isLoading ? (
-        <div className="flex justify-center p-4">
-          <Loader2 className="w-5 h-5 animate-spin text-text-secondary" />
-        </div>
-      ) : error ? (
-        <div className="flex flex-col items-center justify-center p-6 bg-surface-elevated rounded-xl border border-border text-center">
-          <Calendar className="w-8 h-8 text-text-secondary mb-3 opacity-50" />
-          <p className="text-sm font-medium text-text-primary mb-1">Conecta tu Calendario</p>
-          <p className="text-xs text-text-secondary mb-4 px-2">
-            Necesitas sincronizar tu cuenta de Google Calendar para ver tus próximas sesiones aquí.
-          </p>
-          <Button 
-            onClick={() => {
-              window.location.href = '/api/auth/google-token';
-            }} 
-            variant="outline" 
-            size="sm" 
-            className="w-full"
-          >
-            Configurar conexión
-          </Button>
-        </div>
-      ) : events.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 p-6 border border-dashed border-border rounded-lg text-center bg-surface/30">
-          <div className="opacity-60">
-            <p className="text-sm font-medium text-text-primary">Agenda libre</p>
-            <p className="text-xs text-text-secondary mt-1">No hay eventos próximos esta semana.</p>
-          </div>
-          <Button 
-            asChild
-            variant="outline" 
-            size="sm" 
-            className="mt-2 text-xs"
-          >
-            <a href="https://calendar.google.com/calendar/u/0/r/eventedit" target="_blank" rel="noopener noreferrer">
-              <Plus className="w-3.5 h-3.5 mr-1" /> Añadir Evento
-            </a>
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {events.map(event => (
-            <a 
-              key={event.id} 
-              href={event.htmlLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="block p-3 rounded-lg border border-border bg-surface-elevated hover:border-accent/50 hover:bg-surface transition-all group"
-            >
-              <h3 className="font-medium text-sm text-text-primary group-hover:text-accent transition-colors line-clamp-1">
-                {event.summary || 'Evento sin título'}
-              </h3>
-              <p className="text-xs text-text-secondary mt-1 capitalize">
-                {formatEventDate(event.start)}
-              </p>
-            </a>
-          ))}
-        </div>
-      )}
-    </div>
+    );
+  }
+  if (events.length === 0) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center gap-2 p-4 text-center">
+        <CalendarOff className="w-6 h-6 text-text-secondary/50" />
+        <p className="text-xs text-text-secondary">Nada en los próximos 60 días</p>
+        <Button asChild variant="outline" size="sm">
+          <a href="https://calendar.google.com/calendar/u/0/r/eventedit" target="_blank" rel="noopener noreferrer"><Plus className="w-3.5 h-3.5 mr-1" /> Añadir evento</a>
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <ul className="p-2">
+      {events.map(event => (
+        <li key={event.id}>
+          <a href={event.htmlLink} target="_blank" rel="noopener noreferrer" className="block px-2.5 py-2 rounded-xl hover:bg-surface-elevated transition-colors group">
+            <p className="font-semibold text-[13px] text-text-primary group-hover:text-accent transition-colors truncate" title={event.summary}>{event.summary || 'Evento sin título'}</p>
+            <p className="text-[11px] text-text-secondary mt-0.5 first-letter:uppercase">{eventDate(event)}</p>
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }

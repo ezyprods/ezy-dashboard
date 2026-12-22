@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Button } from "@/components/ui/Button";
-import { Plus, UploadCloud, AlertCircle, Music, Calendar, ChevronRight } from "lucide-react";
+import { Plus, UploadCloud, Music, Calendar, ChevronRight } from "lucide-react";
 import { NewArtistModal } from "@/components/artists/NewArtistModal";
 import { NewProjectModal } from "@/components/projects/NewProjectModal";
 import { QuickMP3Downloader } from "@/components/dashboard/QuickMP3Downloader";
@@ -10,29 +10,27 @@ import { CalendarWidget } from "@/components/dashboard/CalendarWidget";
 import { GlobalMatricesWidget } from "@/components/dashboard/GlobalMatricesWidget";
 import { RecentFilesWidget } from "@/components/dashboard/RecentFilesWidget";
 import { GlobalPendingTasks } from "@/components/dashboard/GlobalPendingTasks";
-import { useRouter } from 'next/navigation';
-import type { Artist } from '@/types';
-import { useContextMenu } from '@/lib/contexts/ContextMenuContext';
-import { customAlert } from '@/lib/dialog';
-
+import { AlertsMenu } from "@/components/dashboard/AlertsMenu";
 import { useAppData } from '@/lib/contexts/AppDataContext';
 
 export default function DashboardPage() {
   const [isNewArtistModalOpen, setIsNewArtistModalOpen] = useState(false);
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
-  const router = useRouter();
-  const { showMenu } = useContextMenu();
 
   const { 
     pulseData, 
     pulseLoading, 
     artists, 
+    activeArtists,
     matrices, 
     matricesLoading: isMatricesLoading 
   } = useAppData();
 
-  const activeProjectsCount = matrices.length;
-  const alertMsg = pulseData.globalStats?.priorityAlerts?.[0] || 'El estudio esta al dia. No hay tareas urgentes.';
+  const counters = [
+    { label: 'Artistas', value: activeArtists.length },
+    { label: 'Proyectos', value: activeArtists.reduce((sum, a) => sum + (a.projectCount || 0), 0) },
+    { label: 'Matrices', value: matrices.length },
+  ];
 
   return (
     <div className="flex-1 w-full h-auto min-h-full lg:h-full lg:min-h-0 flex flex-col gap-3 md:gap-6 animate-fade-in overflow-x-hidden lg:overflow-hidden pb-4 lg:pb-0">
@@ -44,29 +42,24 @@ export default function DashboardPage() {
         <div className="flex items-center gap-4 min-w-0">
           <div className="min-w-0">
             <h1 className="text-xl md:text-2xl font-black text-text-primary tracking-tight leading-none">
-              Centro de Comando
+              Inicio
             </h1>
-            <p className="text-xs text-text-secondary mt-1 flex items-center gap-1.5">
-              {alertMsg.includes('Revision') && <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" />}
-              {alertMsg}
-            </p>
+            <AlertsMenu alerts={pulseData.alerts} loading={pulseLoading} />
           </div>
           <div className="hidden lg:flex items-center gap-2 shrink-0">
-            <div className="flex flex-col items-center px-3 py-1.5 bg-surface-elevated rounded-xl border border-border/60 shadow-sm">
-              <span className="text-base font-black text-text-primary leading-none">{activeProjectsCount}</span>
-              <span className="text-[9px] text-text-secondary uppercase font-bold tracking-widest mt-0.5">Proyectos</span>
-            </div>
-            <div className="flex flex-col items-center px-3 py-1.5 bg-surface-elevated rounded-xl border border-border/60 shadow-sm">
-              <span className="text-base font-black text-accent leading-none">{artists.length}</span>
-              <span className="text-[9px] text-text-secondary uppercase font-bold tracking-widest mt-0.5">Artistas</span>
-            </div>
+            {counters.map(c => (
+              <div key={c.label} className="flex flex-col items-center px-3 py-1.5 bg-surface-elevated rounded-xl border border-border/60 shadow-sm">
+                <span className="text-base font-black text-text-primary leading-none tabular-nums">{c.value}</span>
+                <span className="text-[10px] text-text-secondary font-medium mt-0.5">{c.label}</span>
+              </div>
+            ))}
           </div>
         </div>
         <Button
           onClick={() => setIsNewArtistModalOpen(true)}
           className="gap-2 shrink-0 shadow-[0_0_20px_rgba(var(--accent),0.25)] hover:shadow-[0_0_30px_rgba(var(--accent),0.45)] transition-all"
         >
-          <Plus className="w-4 h-4" /> Nuevo Artista
+          <Plus className="w-4 h-4" /> Nuevo artista
         </Button>
       </div>
 
@@ -75,35 +68,37 @@ export default function DashboardPage() {
 
         {/* Col 1: Quick Actions */}
         <div className="flex flex-col gap-2 h-full">
-          <div
+          <button
+            type="button"
             onClick={() => setIsNewProjectOpen(true)}
-            className="flex-1 relative overflow-hidden glass rounded-xl border border-border/60 hover:border-accent/50 cursor-pointer group transition-all flex items-center gap-3 p-3 md:px-4 shadow-sm hover:shadow-md hover:bg-surface-elevated/50"
+            className="text-left flex-1 relative overflow-hidden glass rounded-xl border border-border/60 hover:border-accent/50 cursor-pointer group transition-all flex items-center gap-3 p-3 md:px-4 shadow-sm hover:shadow-md hover:bg-surface-elevated/50"
           >
             <div className="absolute top-0 right-0 w-20 h-20 bg-accent/10 rounded-full blur-2xl -mr-6 -mt-6 pointer-events-none group-hover:scale-150 transition-transform duration-500" />
             <div className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-gradient-to-br from-accent/20 to-accent/5 border border-accent/20 text-accent flex items-center justify-center group-hover:scale-110 transition-transform shadow-inner relative z-10 shrink-0">
               <Music className="w-4 h-4" />
             </div>
             <div className="flex-1 min-w-0 relative z-10">
-              <h3 className="font-bold text-text-primary text-sm">Nuevo Proyecto</h3>
+              <h3 className="font-bold text-text-primary text-sm">Nuevo proyecto</h3>
               <p className="text-[11px] text-text-secondary font-medium">Crear en cualquier artista</p>
             </div>
             <ChevronRight className="w-4 h-4 text-text-secondary opacity-0 group-hover:opacity-100 group-hover:translate-x-0 -translate-x-2 transition-all relative z-10 shrink-0" />
-          </div>
+          </button>
 
-          <div
+          <button
+            type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('ezy:quick-upload'))}
-            className="flex-1 relative overflow-hidden glass rounded-xl border border-border/60 hover:border-blue-500/50 cursor-pointer group transition-all flex items-center gap-3 p-3 md:px-4 shadow-sm hover:shadow-md hover:bg-surface-elevated/50"
+            className="text-left flex-1 relative overflow-hidden glass rounded-xl border border-border/60 hover:border-blue-500/50 cursor-pointer group transition-all flex items-center gap-3 p-3 md:px-4 shadow-sm hover:shadow-md hover:bg-surface-elevated/50"
           >
             <div className="absolute top-0 right-0 w-20 h-20 bg-blue-500/10 rounded-full blur-2xl -mr-6 -mt-6 pointer-events-none group-hover:scale-150 transition-transform duration-500" />
             <div className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-gradient-to-br from-blue-500/20 to-blue-500/5 border border-blue-500/20 text-blue-500 flex items-center justify-center group-hover:scale-110 transition-transform shadow-inner relative z-10 shrink-0">
               <UploadCloud className="w-4 h-4" />
             </div>
             <div className="flex-1 min-w-0 relative z-10">
-              <h3 className="font-bold text-text-primary text-sm">Subida Rapida</h3>
+              <h3 className="font-bold text-text-primary text-sm">Subida rápida</h3>
               <p className="text-[11px] text-text-secondary font-medium">Sube a su carpeta Drive</p>
             </div>
             <ChevronRight className="w-4 h-4 text-text-secondary opacity-0 group-hover:opacity-100 group-hover:translate-x-0 -translate-x-2 transition-all relative z-10 shrink-0" />
-          </div>
+          </button>
 
           <QuickMP3Downloader />
         </div>
@@ -118,7 +113,7 @@ export default function DashboardPage() {
             <GlobalMatricesWidget matrices={matrices} isLoading={isMatricesLoading} />
         </div>
 
-        {/* Col 3: Proximos Eventos */}
+        {/* Col 4: Próximos eventos */}
         <div className="relative h-[350px] lg:h-full min-h-0 overflow-hidden">
           <div className="absolute -inset-0.5 bg-gradient-to-b from-blue-500/20 to-transparent rounded-[20px] blur opacity-30 pointer-events-none" />
           <div className="relative bg-surface/80 backdrop-blur-xl border border-border/60 rounded-[20px] overflow-hidden h-full flex flex-col group hover:border-blue-500/30 transition-colors">
@@ -126,7 +121,7 @@ export default function DashboardPage() {
               <div className="p-1 rounded-md bg-blue-500/10 text-blue-500">
                 <Calendar className="w-3.5 h-3.5" />
               </div>
-              <h3 className="font-bold text-sm text-text-primary tracking-tight">Proximos eventos</h3>
+              <h3 className="font-bold text-sm text-text-primary tracking-tight">Próximos eventos</h3>
             </div>
             <div className="flex-1 overflow-y-auto min-h-0">
               <CalendarWidget />

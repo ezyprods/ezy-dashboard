@@ -1,19 +1,52 @@
-export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
-import { findAndReadJsonFile, saveJsonFile, getDriveService } from '@/lib/drive';
-import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
-import type { Payment } from '@/types';
 import { randomUUID } from 'crypto';
-
+import { findAndReadJsonFile, saveJsonFile } from '@/lib/drive';
+import { DRIVE_ROOT_FOLDER_ID, PAYMENT_METHOD_LABELS, PAYMENT_STATUS_CONFIG } from '@/lib/constants';
 import { requireStudio } from '@/lib/routeAuth';
+import type { Payment } from '@/types';
+
+export const dynamic = 'force-dynamic';
+
+const FILE = 'payments_db.json';
+const readPayments = async () => (await findAndReadJsonFile<Payment[]>(FILE, DRIVE_ROOT_FOLDER_ID)) || [];
+const fail = (message: string, status: number) => NextResponse.json({ error: message }, { status });
+
+/** Campos editables ya validados; un texto si algo no vale. */
+function parseFields(body: Record<string, unknown>): Partial<Payment> | string {
+  const out: Partial<Payment> = {};
+  if (body.artistId !== undefined) {
+    if (typeof body.artistId !== 'string' || !body.artistId) return 'Falta el artista';
+    out.artistId = body.artistId;
+  }
+  if (body.projectId !== undefined) out.projectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : undefined;
+  if (body.amount !== undefined) {
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount)) return 'La cantidad no es válida';
+    out.amount = amount;
+  }
+  if (body.concept !== undefined) out.concept = String(body.concept || '').trim();
+  if (body.date !== undefined) {
+    if (typeof body.date !== 'string' || Number.isNaN(Date.parse(body.date))) return 'La fecha no es válida';
+    out.date = body.date;
+  }
+  if (body.status !== undefined) {
+    if (!PAYMENT_STATUS_CONFIG[String(body.status)]) return 'El estado no es válido';
+    out.status = body.status as Payment['status'];
+  }
+  if (body.method !== undefined) {
+    if (!PAYMENT_METHOD_LABELS[String(body.method)]) return 'El método de pago no es válido';
+    out.method = body.method as Payment['method'];
+  }
+  return out;
+}
+
 export async function GET() {
   const denied = await requireStudio();
   if (denied) return denied;
   try {
-    const payments = await findAndReadJsonFile<Payment[]>('payments_db.json', DRIVE_ROOT_FOLDER_ID);
-    return NextResponse.json({ payments: payments || [] });
-  } catch (error: any) {
-    return NextResponse.json({ error: 'Failed to fetch payments', details: error.message }, { status: 500 });
+    return NextResponse.json({ payments: await readPayments() });
+  } catch (error) {
+    return fail(`No se pudieron leer los pagos: ${(error as Error).message}`, 500);
   }
 }
 
@@ -21,28 +54,20 @@ export async function POST(request: Request) {
   const denied = await requireStudio();
   if (denied) return denied;
   try {
-    const body = await request.json();
-    const payments = (await findAndReadJsonFile<Payment[]>('payments_db.json', DRIVE_ROOT_FOLDER_ID)) || [];
+    const fields = parseFields(await request.json());
+    if (typeof fields === 'string') return fail(fields, 400);
+    const { artistId, amount, date } = fields;
+    if (!artistId || amount === undefined || !date) return fail('Faltan el artista, la cantidad o la fecha', 400);
 
-    const newPayment: Payment = {
-      id: randomUUID(),
-      artistId: body.artistId,
-      projectId: body.projectId,
-      amount: Number(body.amount),
-      concept: body.concept,
-      date: body.date,
-      status: body.status || 'pending',
-      method: body.method || 'transfer',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+    const payments = await readPayments();
+    const now = new Date().toISOString();
+    const payment: Payment = {
+      status: 'pending', method: 'transfer', ...fields, artistId, amount, date, id: randomUUID(), createdAt: now, updatedAt: now,
     };
-
-    payments.push(newPayment);
-    await saveJsonFile('payments_db.json', payments, DRIVE_ROOT_FOLDER_ID);
-
-    return NextResponse.json({ payment: newPayment }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: 'Failed to create payment', details: error.message }, { status: 500 });
+    await saveJsonFile(FILE, [...payments, payment], DRIVE_ROOT_FOLDER_ID);
+    return NextResponse.json({ payment }, { status: 201 });
+  } catch (error) {
+    return fail(`No se pudo guardar el pago: ${(error as Error).message}`, 500);
   }
 }
 
@@ -51,24 +76,30 @@ export async function PUT(request: Request) {
   if (denied) return denied;
   try {
     const body = await request.json();
-    const payments = (await findAndReadJsonFile<Payment[]>('payments_db.json', DRIVE_ROOT_FOLDER_ID)) || [];
-
+    const fields = parseFields(body);
+    if (typeof fields === 'string') return fail(fields, 400);
+    const payments = await readPayments();
     const index = payments.findIndex(p => p.id === body.id);
-    if (index === -1) {
-      return NextResponse.json({ error: 'Payment not found' }, { status: 404 });
-    }
-
-    payments[index] = {
-      ...payments[index],
-      ...body,
-      updatedAt: new Date().toISOString(),
-    };
-
-    await saveJsonFile('payments_db.json', payments, DRIVE_ROOT_FOLDER_ID);
-
+    if (index === -1) return fail('Ese pago ya no existe', 404);
+    payments[index] = { ...payments[index], ...fields, updatedAt: new Date().toISOString() };
+    await saveJsonFile(FILE, payments, DRIVE_ROOT_FOLDER_ID);
     return NextResponse.json({ payment: payments[index] });
-  } catch (error: any) {
-    return NextResponse.json({ error: 'Failed to update payment', details: error.message }, { status: 500 });
+  } catch (error) {
+    return fail(`No se pudo actualizar el pago: ${(error as Error).message}`, 500);
   }
 }
 
+export async function DELETE(request: Request) {
+  const denied = await requireStudio();
+  if (denied) return denied;
+  try {
+    const id = new URL(request.url).searchParams.get('id');
+    const payments = await readPayments();
+    const rest = payments.filter(p => p.id !== id);
+    if (rest.length === payments.length) return fail('Ese pago ya no existe', 404);
+    await saveJsonFile(FILE, rest, DRIVE_ROOT_FOLDER_ID);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return fail(`No se pudo eliminar el pago: ${(error as Error).message}`, 500);
+  }
+}

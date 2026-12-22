@@ -6,6 +6,7 @@ import type {
   CreateArtistInput, 
   Payment
 } from '@/types';
+import type { DashboardAlert, SystemStatus } from '@/types/pulse';
 
 // Types for additional resources
 export interface DriveFile {
@@ -31,13 +32,16 @@ export interface CalendarEvent {
   description?: string;
   start: string;
   end: string;
+  allDay?: boolean;
   htmlLink: string;
 }
 
 export interface DashboardPulseData {
-  artists: Artist[];
-  globalStats: any;
+  alerts: DashboardAlert[];
+  system: SystemStatus | null;
 }
+
+const EMPTY_PULSE: DashboardPulseData = { alerts: [], system: null };
 
 interface AppDataContextType {
   // Artists
@@ -66,7 +70,8 @@ interface AppDataContextType {
   paymentsError: string | null;
   fetchPayments: (force?: boolean) => Promise<Payment[]>;
   createPayment: (data: Partial<Payment>) => Promise<{ success: boolean; payment?: Payment; error?: string }>;
-  updatePaymentStatus: (id: string, status: Payment['status']) => Promise<{ success: boolean; error?: string }>;
+  updatePayment: (id: string, data: Partial<Payment>) => Promise<{ success: boolean; error?: string }>;
+  deletePayment: (id: string) => Promise<{ success: boolean; error?: string }>;
 
   // Recent Files
   recentFiles: DriveFile[];
@@ -102,7 +107,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const artistsLoadedRef = useRef(false);
 
   // 2. Dashboard Pulse State
-  const [pulseData, setPulseData] = useState<DashboardPulseData>({ artists: [], globalStats: null });
+  const [pulseData, setPulseData] = useState<DashboardPulseData>(EMPTY_PULSE);
   const [pulseLoading, setPulseLoading] = useState(true);
   const pulseLoadedRef = useRef(false);
 
@@ -199,15 +204,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         if (!data.needsAuth) {
           setPulseData(data);
           pulseLoadedRef.current = true;
-          // If artists are returned in pulse, we can also seed artists if not loaded
-          if (data.artists && !artistsLoadedRef.current) {
-            setArtists(data.artists);
-          }
         }
         return data;
       } catch (err: any) {
         console.error('Failed to load dashboard pulse', err);
-        return { artists: [], globalStats: null };
+        return EMPTY_PULSE;
       } finally {
         setPulseLoading(false);
         delete inFlightRef.current['pulse'];
@@ -406,11 +407,6 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
       const newArtist: Artist = await res.json();
       setArtists(prev => [newArtist, ...prev]);
-      // Also update pulse state if available
-      setPulseData(prev => ({
-        ...prev,
-        artists: [newArtist, ...prev.artists]
-      }));
       return { success: true, artist: newArtist };
     } catch (err: any) {
       console.error('Error creating artist:', err);
@@ -432,11 +428,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       }
 
       const { artist: updatedArtist } = await res.json();
-      setArtists(prev => prev.map(a => a.id === id ? updatedArtist : a));
-      setPulseData(prev => ({
-        ...prev,
-        artists: prev.artists.map(a => a.id === id ? updatedArtist : a)
-      }));
+      setArtists(prev => prev.map(a => a.id === id ? { ...a, ...updatedArtist } : a));
       return { success: true, artist: updatedArtist };
     } catch (err: any) {
       console.error('Error updating artist:', err);
@@ -446,10 +438,6 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteArtistFromState = useCallback((id: string) => {
     setArtists(prev => prev.filter(a => a.id !== id));
-    setPulseData(prev => ({
-      ...prev,
-      artists: prev.artists.filter(a => a.id !== id)
-    }));
   }, []);
 
   // --- Payment Mutations ---
@@ -472,19 +460,28 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const updatePaymentStatus = useCallback(async (id: string, status: Payment['status']) => {
+  const updatePayment = useCallback(async (id: string, data: Partial<Payment>) => {
     try {
       const res = await fetch('/api/payments', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status }),
+        body: JSON.stringify({ ...data, id }),
       });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'No se pudo actualizar el pago');
-      }
-      const updated = await res.json();
-      setPayments(prev => prev.map(p => p.id === id ? updated.payment : p));
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'No se pudo actualizar el pago');
+      setPayments(prev => prev.map(p => p.id === id ? body.payment : p));
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
+  const deletePayment = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(`/api/payments?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'No se pudo eliminar el pago');
+      setPayments(prev => prev.filter(p => p.id !== id));
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -522,7 +519,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     paymentsError,
     fetchPayments,
     createPayment,
-    updatePaymentStatus,
+    updatePayment,
+    deletePayment,
 
     // Recent Files
     recentFiles,
@@ -563,7 +561,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     paymentsError,
     fetchPayments,
     createPayment,
-    updatePaymentStatus,
+    updatePayment,
+    deletePayment,
     recentFiles,
     recentFilesLoading,
     fetchRecentFiles,

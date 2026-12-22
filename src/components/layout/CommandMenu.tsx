@@ -8,14 +8,15 @@ import { useAudioControls } from '@/lib/contexts/AudioContext';
 import { useSmoothScroll } from '@/hooks/useSmoothScroll';
 import {
   Search, User, Calendar, Settings, Moon, Sun,
-  Plus, Music, File as FileIcon, Loader2,
+  Plus, Music, FolderOpen, File as FileIcon, Loader2,
   ChevronRight, Play, ExternalLink, LayoutDashboard, Grid, MessageSquare,
 } from 'lucide-react';
 
 interface SearchResult {
   artists: { id: string; name: string }[];
-  audioFiles: { id: string; name: string; mimeType: string; modifiedTime?: string; bpm?: string | null; key?: string | null; isAudio: boolean }[];
-  otherFiles: { id: string; name: string; mimeType: string; modifiedTime?: string; webViewLink?: string; isAudio: boolean }[];
+  projects: { id: string; title: string; artistName: string }[];
+  audioFiles: { id: string; name: string; artistName?: string; mimeType: string; modifiedTime?: string; bpm?: string | null; key?: string | null; isAudio: boolean }[];
+  otherFiles: { id: string; name: string; artistName?: string; mimeType: string; modifiedTime?: string; webViewLink?: string; isAudio: boolean }[];
 }
 
 function getBpmColor(bpm: number): string {
@@ -119,7 +120,7 @@ export function CommandMenu() {
   }, []);
 
   const hasResults = results && (
-    results.artists.length > 0 || results.audioFiles.length > 0 || results.otherFiles.length > 0
+    results.artists.length > 0 || results.projects.length > 0 || results.audioFiles.length > 0 || results.otherFiles.length > 0
   );
 
   const isQueryActive = query.trim().length >= 2;
@@ -154,7 +155,7 @@ export function CommandMenu() {
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
-          placeholder="Buscar artistas, archivos..."
+          placeholder="Buscar artistas, proyectos, archivos…"
           className="flex-1 bg-transparent border-0 outline-none text-text-primary placeholder:text-text-secondary/70 text-sm"
         />
         <div className="flex items-center gap-2 shrink-0">
@@ -218,16 +219,38 @@ export function CommandMenu() {
                   </div>
                 )}
 
+                {results?.projects && results.projects.length > 0 && (
+                  <div className="mb-1">
+                    <p className="text-[10px] font-bold text-text-secondary/60 uppercase tracking-widest px-3 py-2">Proyectos</p>
+                    {results.projects.map(project => (
+                      <button
+                        key={project.id}
+                        onClick={() => runCommand(() => router.push(`/projects/${project.id}`))}
+                        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-accent/5 transition-all group text-left"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-accent/10 border border-accent/20 flex items-center justify-center shrink-0">
+                          <FolderOpen className="w-4 h-4 text-accent" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-semibold text-text-primary truncate">{project.title}</p>
+                          <p className="text-[10px] text-text-secondary truncate">{project.artistName}</p>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-text-secondary opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {results?.audioFiles && results.audioFiles.length > 0 && (
                   <div className="mb-1">
-                    <p className="text-[10px] font-bold text-text-secondary/60 uppercase tracking-widest px-3 py-2">Archivos de Audio</p>
+                    <p className="text-[10px] font-bold text-text-secondary/60 uppercase tracking-widest px-3 py-2">Audios</p>
                     {results.audioFiles.map(file => {
                       const bpmNum = file.bpm ? parseInt(String(file.bpm)) : null;
                       return (
                         <button
                           key={file.id}
                           onClick={() => runCommand(() => {
-                            playTrack({ id: file.id, name: file.name, url: `/api/audio/${file.id}`, artistName: '' });
+                            playTrack({ id: file.id, name: file.name, url: `/api/audio/${file.id}`, artistName: file.artistName || '' });
                           })}
                           className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-surface-elevated transition-all group text-left"
                         >
@@ -247,9 +270,7 @@ export function CommandMenu() {
                                   {file.key}
                                 </span>
                               )}
-                              {!bpmNum && !file.key && (
-                                <span className="text-[10px] text-text-secondary/60">Reproducir</span>
-                              )}
+                              <span className="text-[10px] text-text-secondary truncate">{file.artistName || 'Reproducir'}</span>
                             </div>
                           </div>
                           <Play className="w-4 h-4 text-accent opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
@@ -261,7 +282,7 @@ export function CommandMenu() {
 
                 {results?.otherFiles && results.otherFiles.length > 0 && (
                   <div className="mb-1">
-                    <p className="text-[10px] font-bold text-text-secondary/60 uppercase tracking-widest px-3 py-2">Otros Archivos</p>
+                    <p className="text-[10px] font-bold text-text-secondary/60 uppercase tracking-widest px-3 py-2">Otros archivos</p>
                     {results.otherFiles.map(file => (
                       <button
                         key={file.id}
@@ -273,7 +294,7 @@ export function CommandMenu() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-semibold text-text-primary truncate">{file.name}</p>
-                          <p className="text-[10px] text-text-secondary">Abrir en Drive</p>
+                          <p className="text-[10px] text-text-secondary">{file.artistName ? `${file.artistName} · abrir en Drive` : 'Abrir en Drive'}</p>
                         </div>
                         <ExternalLink className="w-4 h-4 text-text-secondary opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                       </button>
@@ -290,7 +311,7 @@ export function CommandMenu() {
                 {/* Artists quick access */}
                 {sortedActiveArtists && sortedActiveArtists.length > 0 && (
                   <div>
-                    <p className="text-[10px] font-bold text-text-secondary/60 uppercase tracking-widest px-3 py-2">Ir a Artista</p>
+                    <p className="text-[10px] font-bold text-text-secondary/60 uppercase tracking-widest px-3 py-2">Ir a un artista</p>
                     {sortedActiveArtists.map(artist => (
                       <button
                         key={artist.id}
@@ -316,8 +337,8 @@ export function CommandMenu() {
           <div className="border-t border-border/40 px-3 py-2 bg-surface/80 flex items-center justify-between">
             <p className="text-[10px] text-text-secondary/50">
               {isQueryActive ? (
-                isSearching ? 'Buscando...' : `${(results?.artists.length || 0) + (results?.audioFiles.length || 0) + (results?.otherFiles.length || 0)} resultados`
-              ) : 'Comandos rápidos'}
+                isSearching ? 'Buscando...' : `${(results?.artists.length || 0) + (results?.projects.length || 0) + (results?.audioFiles.length || 0) + (results?.otherFiles.length || 0)} resultados`
+              ) : `${sortedActiveArtists.length} artistas`}
             </p>
             <div className="hidden xs:flex items-center gap-2 text-[10px] text-text-secondary/50">
               <span><kbd className="font-sans bg-surface-elevated border border-border/50 rounded px-1">↵</kbd></span>

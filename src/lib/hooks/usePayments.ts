@@ -1,7 +1,6 @@
 'use client';
 
 import { useAppData } from '@/lib/contexts/AppDataContext';
-import type { Payment } from '@/types';
 
 export function usePayments() {
   const appData = useAppData();
@@ -12,6 +11,7 @@ export function usePayments() {
     error: appData.paymentsError,
     fetchPayments: appData.fetchPayments,
     createPayment: appData.createPayment,
-    updatePaymentStatus: appData.updatePaymentStatus,
+    updatePayment: appData.updatePayment,
+    deletePayment: appData.deletePayment,
   };
 }

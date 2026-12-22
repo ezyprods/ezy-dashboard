@@ -55,8 +55,8 @@ export function formatRelativeTime(dateString: string): string {
 
   if (diffSecs < 60) return 'hace unos segundos';
   if (diffMins < 60) return `hace ${diffMins} min`;
-  if (diffHours < 24) return `hace ${diffHours}h`;
-  if (diffDays < 7) return `hace ${diffDays}d`;
+  if (diffHours < 24) return `hace ${diffHours} h`;
+  if (diffDays < 7) return diffDays === 1 ? 'ayer' : `hace ${diffDays} días`;
   return formatDate(dateString);
 }
 
@@ -65,7 +65,7 @@ export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('es-ES', {
     style: 'currency',
     currency: 'EUR',
-    minimumFractionDigits: 0,
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(amount);
 }

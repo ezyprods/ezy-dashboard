@@ -80,7 +80,8 @@ export const customPrompt = (message: string, defaultValue?: string, title?: str
 
 
 export const customAlert = (message: string) => {
-  if (message.toLowerCase().includes('error') || message.toLowerCase().includes('inválid')) {
+  // Fallos y datos que faltan nunca deben salir en verde
+  if (/error|inválid|no se (pud|ha pod|encontr)|no tiene|no hay|debes|por favor|falt[ae]|fall[óo]/i.test(message)) {
     toast.error(message);
   } else {
     toast.success(message);

@@ -1,450 +1,160 @@
 'use client';
 
-import { useState, useMemo } from 'react';
-import { Mail, Smartphone, Send, CheckCircle2, User, Music, ArrowRight, Sparkles, Edit2, X as XIcon, ChevronDown, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Copy, ExternalLink, Loader2, Mail, MessageCircle, Search, X } from 'lucide-react';
+import { toast } from 'sonner';
+import { ArtistAvatar } from '@/components/ui/ArtistAvatar';
 import { Button } from '@/components/ui/Button';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { copyText } from '@/components/explorer/explorerUtils';
 import { useArtists } from '@/lib/hooks/useArtists';
 import { useProjects } from '@/lib/hooks/useProjects';
-import { ArtistAvatar } from '@/components/ui/ArtistAvatar';
-import { customAlert } from '@/lib/dialog';
 import { cn, formatPhoneNumber, getWhatsAppUrl, sortArtistsByRecent } from '@/lib/utils';
 
+const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+interface Context { name: string; project: string; portal: string }
+const TEMPLATES: { id: string; label: string; subject: (c: Context) => string; text: (c: Context) => string }[] = [
+  {
+    id: 'version', label: 'Nueva versión',
+    subject: c => (c.project ? `Nueva versión de ${c.project}` : 'Nueva versión en tu portal'),
+    text: c => `Hola ${c.name}, he subido una nueva versión${c.project ? ` de «${c.project}»` : ''}. Escúchala cuando puedas y me dices qué te parece:\n${c.portal}`,
+  },
+  {
+    id: 'final', label: 'Archivos listos',
+    subject: c => (c.project ? `${c.project}: archivos listos` : 'Tus archivos están listos'),
+    text: c => `Hola ${c.name}, ya tienes listos los archivos${c.project ? ` de «${c.project}»` : ''}. Puedes descargarlos desde tu portal:\n${c.portal}`,
+  },
+  {
+    id: 'portal', label: 'Enlace al portal',
+    subject: () => 'Tu portal en EZY',
+    text: c => `Hola ${c.name}, este es tu portal: ahí tienes siempre tus mezclas y archivos actualizados.\n${c.portal}`,
+  },
+];
+
+const FIELD = 'w-full h-10 px-3 rounded-xl bg-surface border border-border text-sm text-text-primary focus:outline-none focus:border-accent';
+
 export default function CommunicationsPage() {
-  const { activeArtists, isLoading: isLoadingArtists, updateArtist } = useArtists();
-  const [selectedArtistId, setSelectedArtistId] = useState<string>('');
-  const { projects, isLoading: isLoadingProjects } = useProjects(selectedArtistId);
-  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
-  
-  const [editingContact, setEditingContact] = useState<'email' | 'phone' | null>(null);
-  const [tempContactValue, setTempContactValue] = useState('');
-  
-  const [activeTab, setActiveTab] = useState<'email' | 'whatsapp'>('email');
-  const [emailMessage, setEmailMessage] = useState('');
-  const [waMessage, setWaMessage] = useState('');
-  const [isSending, setIsSending] = useState(false);
+  const { activeArtists, isLoading, updateArtist } = useArtists();
+  const [artistId, setArtistId] = useState('');
+  const [query, setQuery] = useState('');
+  const { projects, isLoading: loadingProjects } = useProjects(artistId);
+  const [projectId, setProjectId] = useState('');
+  const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
+  const [edited, setEdited] = useState<string | null>(null);
+  const [contact, setContact] = useState<{ email: string; phone: string } | null>(null);
+  const [savingContact, setSavingContact] = useState(false);
 
-  const [isArtistDropdownOpen, setIsArtistDropdownOpen] = useState(false);
-  const [artistSearch, setArtistSearch] = useState('');
-  
-  const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
-  const [projectSearch, setProjectSearch] = useState('');
+  const artist = activeArtists.find(a => a.id === artistId);
+  const template = TEMPLATES.find(t => t.id === templateId) || TEMPLATES[0];
+  const context: Context = {
+    name: artist?.name || '',
+    project: projects.find(p => p.id === projectId)?.title || '',
+    portal: artist && typeof window !== 'undefined' ? `${window.location.origin}/portal/${artist.id}` : '',
+  };
+  const message = edited ?? template.text(context);
 
-  const sortedArtists = useMemo(() => {
-    return sortArtistsByRecent(activeArtists);
-  }, [activeArtists]);
-  
-  const selectedArtist = useMemo(() => activeArtists.find(a => a.id === selectedArtistId), [activeArtists, selectedArtistId]);
-  const selectedProject = useMemo(() => projects.find(p => p.id === selectedProjectId), [projects, selectedProjectId]);
+  const list = useMemo(() => {
+    const q = normalize(query.trim());
+    return sortArtistsByRecent(activeArtists).filter(a => !q || normalize(a.name || '').includes(q));
+  }, [activeArtists, query]);
 
-  const filteredArtists = useMemo(() => {
-    if (!artistSearch) return sortedArtists;
-    return sortedArtists.filter(a => (a.name || '').toLowerCase().includes((artistSearch || '').toLowerCase()));
-  }, [sortedArtists, artistSearch]);
+  const choose = (id: string) => { setArtistId(id); setProjectId(''); setEdited(null); setContact(null); };
 
-  const filteredProjects = useMemo(() => {
-    if (!projectSearch) return projects;
-    return projects.filter(p => (p.title || '').toLowerCase().includes((projectSearch || '').toLowerCase()));
-  }, [projects, projectSearch]);
+  const saveContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!artist || !contact) return;
+    setSavingContact(true);
+    const result = await updateArtist(artist.id, { email: contact.email.trim(), phone: contact.phone.trim() ? formatPhoneNumber(contact.phone) : '' });
+    setSavingContact(false);
+    if (result.success) { setContact(null); toast.success('Contacto guardado'); }
+    else toast.error(result.error || 'No se pudo guardar el contacto');
+  };
 
-  const portalUrl = typeof window !== 'undefined' && selectedArtist ? `${window.location.origin}/portal/${selectedArtist.id}` : '';
-
-  const defaultEmailMessage = "He subido una nueva versión a tu portal. Revísala cuando puedas y me cuentas qué te parece.";
-
-  const defaultWaMessage = selectedArtist && selectedProject 
-    ? `Hola ${selectedArtist.name},\n\nHay novedades sobre tu proyecto "${selectedProject.title}".\n\nPuedes escucharlo directamente en tu portal privado:\n${portalUrl}`
+  const mailUrl = artist?.email
+    ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(artist.email)}&su=${encodeURIComponent(template.subject(context))}&body=${encodeURIComponent(message)}`
     : '';
 
-  const handleSendEmail = async () => {
-    if (!selectedArtist || !selectedProject) return;
-    if (!selectedArtist.email) {
-      customAlert('El artista no tiene un email configurado en su ficha.');
-      return;
-    }
-
-    setIsSending(true);
-    try {
-      const res = await fetch('/api/communications/email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          artistEmail: selectedArtist.email,
-          artistName: selectedArtist.name,
-          projectName: selectedProject.title,
-          message: emailMessage || defaultEmailMessage,
-          portalUrl
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Error al enviar email');
-      customAlert('¡Email enviado correctamente!');
-      setEmailMessage('');
-    } catch (e: any) {
-      customAlert(e.message);
-    } finally {
-      setIsSending(false);
-    }
-  };
-
-  const handleSendWhatsApp = () => {
-    if (!selectedArtist || !selectedProject) return;
-    if (!selectedArtist.phone) {
-      customAlert('El artista no tiene un teléfono configurado en su ficha.');
-      return;
-    }
-
-    const text = waMessage || defaultWaMessage;
-    window.open(getWhatsAppUrl(selectedArtist.phone, text), '_blank');
-  };
-
-  const handleSaveContact = async (field: 'email' | 'phone') => {
-    if (!selectedArtistId) return;
-    try {
-      const finalValue = field === 'phone' ? formatPhoneNumber(tempContactValue) : tempContactValue.trim();
-      await updateArtist(selectedArtistId, { [field]: finalValue });
-      setEditingContact(null);
-      customAlert(`Contacto actualizado correctamente.`);
-    } catch (e: any) {
-      customAlert(`Error: ${e.message}`);
-    }
-  };
-
   return (
-    <div className="max-w-6xl mx-auto space-y-8 animate-fade-in pb-20">
-      
-      {/* HEADER */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-text-primary tracking-tight">Centro de Comunicaciones</h1>
-        </div>
-        <div className="flex bg-accent/10 px-4 py-2 rounded-full border border-accent/20 items-center gap-2">
-          <Sparkles className="w-4 h-4 text-accent" />
-          <span className="text-accent text-sm font-medium">Automatizaciones Activas</span>
-        </div>
-      </div>
+    <div className="space-y-5 animate-fade-in pb-6">
+      <PageHeader title="Comunicaciones" description="Prepara el aviso y envíalo por WhatsApp o Gmail, con el enlace a su portal" />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        
-        {/* COLUMNA IZQUIERDA: SELECTORES */}
-        <div className="space-y-6">
-          <div className="glass p-6 rounded-2xl border border-border/50">
-            <h2 className="text-lg font-semibold text-text-primary mb-4 flex items-center gap-2">
-              <User className="w-5 h-5 text-accent" />
-              1. Selecciona un Artista
-            </h2>
-            
-            {isLoadingArtists ? (
-              <div className="h-12 bg-surface-elevated animate-pulse rounded-xl" />
-            ) : (
-              <div className="relative">
-                <button 
-                  type="button"
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-md border border-border/50 bg-surface px-3 py-2 text-sm focus:outline-none transition-all",
-                    isArtistDropdownOpen ? "ring-1 ring-accent border-accent" : "hover:bg-surface-elevated"
-                  )}
-                  onClick={() => setIsArtistDropdownOpen(!isArtistDropdownOpen)}
-                >
-                  <span className="truncate font-medium text-text-primary">
-                    {selectedArtist ? selectedArtist.name : 'Elige un artista...'}
-                  </span>
-                  <ChevronDown className={cn("h-4 w-4 text-text-secondary transition-transform duration-200", isArtistDropdownOpen && "rotate-180")} />
+      <div className="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-4">
+        <section aria-label="Artistas" className={cn('rounded-2xl border border-border bg-surface-elevated overflow-hidden flex-col lg:h-[calc(100dvh-14rem)] lg:min-h-[420px]', artist ? 'hidden lg:flex' : 'flex')}>
+          <div className="relative p-2 border-b border-border/60">
+            <Search className="w-4 h-4 text-text-secondary absolute left-5 top-1/2 -translate-y-1/2" />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar artista…" className={cn(FIELD, 'pl-9!')} />
+          </div>
+          <ul className="overflow-y-auto custom-scrollbar p-1.5 max-h-[60vh] lg:max-h-none">
+            {isLoading && list.length === 0 && <li className="py-8 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-accent" /></li>}
+            {!isLoading && list.length === 0 && <li className="py-8 text-center text-sm text-text-secondary">Sin resultados</li>}
+            {list.map(a => (
+              <li key={a.id}>
+                <button type="button" onClick={() => choose(a.id)} aria-pressed={a.id === artistId} className={cn('w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition-colors', a.id === artistId ? 'bg-accent/10' : 'hover:bg-surface')}>
+                  <ArtistAvatar name={a.name} photoUrl={a.photoUrl} size="sm" />
+                  <span className="min-w-0 flex-1 text-sm font-medium text-text-primary truncate">{a.name}</span>
+                  {a.phone && <MessageCircle className="w-3.5 h-3.5 text-success shrink-0" aria-label="Tiene teléfono" />}
+                  {a.email && <Mail className="w-3.5 h-3.5 text-text-secondary shrink-0" aria-label="Tiene email" />}
                 </button>
-                
-                {isArtistDropdownOpen && (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setIsArtistDropdownOpen(false)} />
-                    <div className="absolute top-full left-0 right-0 mt-1 bg-surface-elevated border border-border/50 rounded-md shadow-lg z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 flex flex-col">
-                      <div className="flex items-center border-b border-border/50 px-3">
-                        <Search className="mr-2 h-4 w-4 shrink-0 text-text-secondary" />
-                        <input 
-                          autoFocus
-                          value={artistSearch}
-                          onChange={e => setArtistSearch(e.target.value)}
-                          placeholder="Buscar artista..."
-                          className="flex h-10 w-full bg-transparent py-3 text-sm outline-none placeholder:text-text-secondary/50 text-text-primary"
-                        />
-                      </div>
-                      <div className="max-h-60 overflow-y-auto p-1">
-                        {filteredArtists.map(artist => (
-                          <div 
-                            key={artist.id}
-                            className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent hover:text-white text-text-primary"
-                            onClick={() => {
-                              setSelectedArtistId(artist.id);
-                              setSelectedProjectId('');
-                              setIsArtistDropdownOpen(false);
-                              setArtistSearch('');
-                            }}
-                          >
-                            <span className="truncate">{artist.name}</span>
-                          </div>
-                        ))}
-                        {filteredArtists.length === 0 && (
-                          <div className="py-6 text-center text-sm text-text-secondary">
-                            No se encontraron artistas.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {!artist ? (
+          <section className="hidden lg:flex rounded-2xl border border-dashed border-border items-center justify-center text-sm text-text-secondary">Elige un artista para preparar el mensaje</section>
+        ) : (
+          <section className="rounded-2xl border border-border bg-surface-elevated p-4 md:p-5 space-y-5">
+            <div className="flex items-center gap-3">
+              <ArtistAvatar name={artist.name} photoUrl={artist.photoUrl} size="sm" />
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-text-primary truncate">{artist.name}</p>
+                <p className="text-xs text-text-secondary truncate">{[artist.phone, artist.email].filter(Boolean).join(' · ') || 'Sin teléfono ni email'}</p>
               </div>
+              <Button variant="outline" size="sm" onClick={() => setContact(contact ? null : { email: artist.email || '', phone: artist.phone || '' })}>{contact ? 'Cancelar' : 'Editar contacto'}</Button>
+              <button type="button" onClick={() => choose('')} className="lg:hidden w-9 h-9 inline-flex items-center justify-center rounded-lg text-text-secondary" aria-label="Elegir otro artista"><X className="w-4 h-4" /></button>
+            </div>
+
+            {contact && (
+              <form onSubmit={saveContact} className="grid sm:grid-cols-[1fr_1fr_auto] gap-2">
+                <input type="tel" value={contact.phone} onChange={e => setContact({ ...contact, phone: e.target.value })} placeholder="Teléfono" aria-label="Teléfono" className={FIELD} />
+                <input type="email" value={contact.email} onChange={e => setContact({ ...contact, email: e.target.value })} placeholder="Email" aria-label="Email" className={FIELD} />
+                <Button type="submit" disabled={savingContact}>{savingContact ? 'Guardando…' : 'Guardar'}</Button>
+              </form>
             )}
 
-            {selectedArtist && (
-              <div className="mt-4 flex items-center gap-3 p-3 bg-surface-elevated/50 rounded-xl border border-border/30">
-                <ArtistAvatar name={selectedArtist.name} photoUrl={selectedArtist.photoUrl} size="sm" />
-                <div className="flex flex-col gap-1 w-full">
-                  <span className="text-sm font-medium text-text-primary">{selectedArtist.name}</span>
-                  <div className="flex flex-wrap gap-2 text-xs text-text-secondary items-center">
-                    
-                    {/* EMAIL */}
-                    {editingContact === 'email' ? (
-                      <div className="flex items-center gap-1 bg-surface border border-border rounded px-1 w-40">
-                        <input 
-                          autoFocus
-                          value={tempContactValue}
-                          onChange={(e) => setTempContactValue(e.target.value)}
-                          className="bg-transparent text-xs text-text-primary w-full focus:outline-none"
-                          placeholder="Email..."
-                          onKeyDown={(e) => { if (e.key === 'Enter') handleSaveContact('email'); if (e.key === 'Escape') setEditingContact(null); }}
-                        />
-                        <button onClick={() => handleSaveContact('email')} className="text-green-400 hover:text-green-300 p-0.5"><CheckCircle2 className="w-3 h-3" /></button>
-                        <button onClick={() => setEditingContact(null)} className="text-red-400 hover:text-red-300 p-0.5"><XIcon className="w-3 h-3" /></button>
-                      </div>
-                    ) : (
-                      <span 
-                        className={cn("cursor-pointer hover:underline flex items-center gap-1 group", selectedArtist.email ? "text-green-400" : "text-red-400")}
-                        onClick={() => { setTempContactValue(selectedArtist.email || ''); setEditingContact('email'); }}
-                        title="Clic para editar"
-                      >
-                        {selectedArtist.email ? `✓ ${selectedArtist.email}` : '✗ Sin Email'}
-                        <Edit2 className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      </span>
-                    )}
-
-                    <span>•</span>
-
-                    {/* PHONE */}
-                    {editingContact === 'phone' ? (
-                      <div className="flex items-center gap-1 bg-surface border border-border rounded px-1 w-32">
-                        <input 
-                          autoFocus
-                          value={tempContactValue}
-                          onChange={(e) => setTempContactValue(e.target.value)}
-                          className="bg-transparent text-xs text-text-primary w-full focus:outline-none"
-                          placeholder="Teléfono..."
-                          onKeyDown={(e) => { if (e.key === 'Enter') handleSaveContact('phone'); if (e.key === 'Escape') setEditingContact(null); }}
-                        />
-                        <button onClick={() => handleSaveContact('phone')} className="text-green-400 hover:text-green-300 p-0.5"><CheckCircle2 className="w-3 h-3" /></button>
-                        <button onClick={() => setEditingContact(null)} className="text-red-400 hover:text-red-300 p-0.5"><XIcon className="w-3 h-3" /></button>
-                      </div>
-                    ) : (
-                      <span 
-                        className={cn("cursor-pointer hover:underline flex items-center gap-1 group", selectedArtist.phone ? "text-green-400" : "text-red-400")}
-                        onClick={() => { setTempContactValue(selectedArtist.phone || ''); setEditingContact('phone'); }}
-                        title="Clic para editar"
-                      >
-                        {selectedArtist.phone ? `✓ ${selectedArtist.phone}` : '✗ Sin Teléfono'}
-                        <Edit2 className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      </span>
-                    )}
-
-                  </div>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs font-semibold text-text-secondary mb-1.5">Tipo de aviso</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {TEMPLATES.map(t => (
+                    <button key={t.id} type="button" aria-pressed={t.id === templateId} onClick={() => { setTemplateId(t.id); setEdited(null); }} className={cn('h-9 px-3 rounded-lg text-xs font-semibold border transition-colors', t.id === templateId ? 'bg-accent/15 border-accent text-accent' : 'bg-surface border-border text-text-secondary hover:text-text-primary')}>{t.label}</button>
+                  ))}
                 </div>
               </div>
-            )}
-          </div>
+              <label className="block">
+                <span className="block text-xs font-semibold text-text-secondary mb-1.5">Proyecto (opcional)</span>
+                <select value={projectId} onChange={e => { setProjectId(e.target.value); setEdited(null); }} disabled={loadingProjects} className={FIELD}>
+                  <option value="">{loadingProjects ? 'Cargando…' : 'Ninguno en concreto'}</option>
+                  {projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                </select>
+              </label>
+            </div>
 
-          <div className="glass p-6 rounded-2xl border border-border/50 relative overflow-hidden">
-            {!selectedArtistId && (
-              <div className="absolute inset-0 bg-surface/80 backdrop-blur-[2px] z-10 flex items-center justify-center">
-                <span className="text-sm font-medium text-text-secondary bg-surface-elevated px-4 py-2 rounded-full border border-border">Selecciona un artista primero</span>
-              </div>
-            )}
-            
-            <h2 className="text-lg font-semibold text-text-primary mb-4 flex items-center gap-2">
-              <Music className="w-5 h-5 text-blue-500" />
-              2. Selecciona un Proyecto
-            </h2>
-            
-            {isLoadingProjects ? (
-              <div className="h-12 bg-surface-elevated animate-pulse rounded-xl" />
-            ) : projects.length === 0 && selectedArtistId ? (
-              <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400 text-sm">
-                Este artista no tiene proyectos activos.
-              </div>
-            ) : (
-              <div className="relative">
-                <button 
-                  type="button"
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-md border border-border/50 bg-surface px-3 py-2 text-sm focus:outline-none transition-all",
-                    isProjectDropdownOpen ? "ring-1 ring-blue-500 border-blue-500" : "hover:bg-surface-elevated"
-                  )}
-                  onClick={() => setIsProjectDropdownOpen(!isProjectDropdownOpen)}
-                >
-                  <span className="truncate font-medium text-text-primary">
-                    {selectedProject ? selectedProject.title : 'Elige el proyecto...'}
-                  </span>
-                  <ChevronDown className={cn("h-4 w-4 text-text-secondary transition-transform duration-200", isProjectDropdownOpen && "rotate-180")} />
-                </button>
-                
-                {isProjectDropdownOpen && (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setIsProjectDropdownOpen(false)} />
-                    <div className="absolute top-full left-0 right-0 mt-1 bg-surface-elevated border border-border/50 rounded-md shadow-lg z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 flex flex-col">
-                      <div className="flex items-center border-b border-border/50 px-3">
-                        <Search className="mr-2 h-4 w-4 shrink-0 text-text-secondary" />
-                        <input 
-                          autoFocus
-                          value={projectSearch}
-                          onChange={e => setProjectSearch(e.target.value)}
-                          placeholder="Buscar proyecto..."
-                          className="flex h-10 w-full bg-transparent py-3 text-sm outline-none placeholder:text-text-secondary/50 text-text-primary"
-                        />
-                      </div>
-                      <div className="max-h-60 overflow-y-auto p-1">
-                        {filteredProjects.map(project => (
-                          <div 
-                            key={project.id}
-                            className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-blue-500 hover:text-white text-text-primary"
-                            onClick={() => {
-                              setSelectedProjectId(project.id);
-                              setIsProjectDropdownOpen(false);
-                              setProjectSearch('');
-                            }}
-                          >
-                            <span className="truncate">{project.title}</span>
-                          </div>
-                        ))}
-                        {filteredProjects.length === 0 && (
-                          <div className="py-6 text-center text-sm text-text-secondary">
-                            No se encontraron proyectos.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+            <label className="block">
+              <span className="block text-xs font-semibold text-text-secondary mb-1.5">Mensaje</span>
+              <textarea value={message} onChange={e => setEdited(e.target.value)} rows={6} className="w-full p-3 rounded-xl bg-surface border border-border text-sm text-text-primary leading-relaxed resize-y focus:outline-none focus:border-accent" />
+            </label>
 
-        {/* COLUMNA DERECHA: CANALES */}
-        <div className="lg:col-span-2 space-y-6">
-          <div className="glass p-2 rounded-2xl flex gap-2 border border-border/50 relative">
-            {!selectedProjectId && (
-              <div className="absolute inset-0 bg-surface/80 backdrop-blur-[2px] z-10 rounded-2xl flex items-center justify-center">
-                <span className="text-sm font-medium text-text-secondary bg-surface-elevated px-4 py-2 rounded-full border border-border shadow-sm">Completa los pasos 1 y 2</span>
-              </div>
-            )}
-            <button
-              onClick={() => setActiveTab('email')}
-              className={cn(
-                "flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-medium transition-all duration-300",
-                activeTab === 'email' 
-                  ? "bg-accent text-white shadow-lg shadow-accent/20" 
-                  : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
-              )}
-            >
-              <Mail className="w-5 h-5" />
-              Email Institucional
-            </button>
-            <button
-              onClick={() => setActiveTab('whatsapp')}
-              className={cn(
-                "flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-medium transition-all duration-300",
-                activeTab === 'whatsapp' 
-                  ? "bg-green-500 text-white shadow-lg shadow-green-500/20" 
-                  : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
-              )}
-            >
-              <Smartphone className="w-5 h-5" />
-              Aviso WhatsApp
-            </button>
-          </div>
-
-          <div className="glass p-6 md:p-8 rounded-2xl border border-border/50 relative">
-             {!selectedProjectId && (
-              <div className="absolute inset-0 bg-surface/80 backdrop-blur-[2px] z-10 flex items-center justify-center rounded-2xl" />
-            )}
-
-            {/* VISTA EMAIL */}
-            {activeTab === 'email' && (
-              <div className="space-y-6 animate-fade-in">
-                <div className="bg-surface-elevated p-4 rounded-xl border border-border/50">
-                  <div className="text-sm text-text-secondary mb-1">El artista recibirá un email profesional con este asunto:</div>
-                  <div className="font-medium text-text-primary">Actualización: {selectedProject?.title || '[Proyecto]'}</div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-sm font-medium text-text-secondary">Mensaje Adicional (Opcional)</label>
-                  <textarea 
-                    value={emailMessage}
-                    onChange={(e) => setEmailMessage(e.target.value)}
-                    placeholder={defaultEmailMessage}
-                    className="w-full h-32 bg-surface-elevated border border-border/50 rounded-xl p-4 text-text-primary focus:outline-none focus:ring-2 focus:ring-accent transition-all resize-none"
-                  />
-                </div>
-
-                <div className="bg-blue-500/5 p-4 rounded-xl border border-blue-500/20 flex items-start gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-blue-500 shrink-0 mt-0.5" />
-                  <p className="text-sm text-blue-100/70">
-                    El email incluirá un diseño elegante con el nombre del artista, tu mensaje y un <strong>botón directo a su Portal Privado</strong> para escuchar las versiones.
-                  </p>
-                </div>
-
-                <div className="flex justify-end">
-                  <Button 
-                    onClick={handleSendEmail} 
-                    disabled={isSending || !selectedArtist?.email}
-                    className="w-full md:w-auto h-12 px-8 text-base shadow-[0_0_20px_rgba(108,92,231,0.3)] hover:shadow-[0_0_30px_rgba(108,92,231,0.5)]"
-                  >
-                    {isSending ? 'Enviando...' : 'Enviar Email Oficial'}
-                    <Send className="w-4 h-4 ml-2" />
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {/* VISTA WHATSAPP */}
-            {activeTab === 'whatsapp' && (
-              <div className="space-y-6 animate-fade-in">
-                <div className="bg-surface-elevated p-4 rounded-xl border border-border/50 flex flex-col gap-2">
-                  <div className="text-sm text-text-secondary">Previsualización del mensaje que se enviará a WhatsApp:</div>
-                  <div className="text-text-primary whitespace-pre-wrap font-mono text-sm bg-surface p-3 rounded-lg border border-border/30">
-                    {waMessage || defaultWaMessage}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-sm font-medium text-text-secondary">Edita tu mensaje aquí</label>
-                  <textarea 
-                    value={waMessage}
-                    onChange={(e) => setWaMessage(e.target.value)}
-                    placeholder={defaultWaMessage}
-                    className="w-full h-32 bg-surface-elevated border border-border/50 rounded-xl p-4 text-text-primary focus:outline-none focus:ring-2 focus:ring-green-500 transition-all resize-none"
-                  />
-                </div>
-
-                <div className="flex justify-end pt-2">
-                  <Button 
-                    onClick={handleSendWhatsApp} 
-                    disabled={!selectedArtist?.phone}
-                    className="w-full md:w-auto h-12 px-8 text-base bg-green-500 hover:bg-green-400 text-white shadow-[0_0_20px_rgba(34,197,94,0.3)] hover:shadow-[0_0_30px_rgba(34,197,94,0.5)]"
-                  >
-                    Abrir WhatsApp
-                    <ArrowRight className="w-4 h-4 ml-2" />
-                  </Button>
-                </div>
-              </div>
-            )}
-
-          </div>
-        </div>
-
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={!artist.phone} onClick={() => window.open(getWhatsAppUrl(artist.phone!, message), '_blank', 'noopener')} className="gap-2"><MessageCircle className="w-4 h-4" /> Abrir en WhatsApp</Button>
+              <Button variant="outline" disabled={!mailUrl} onClick={() => window.open(mailUrl, '_blank', 'noopener')} className="gap-2"><Mail className="w-4 h-4" /> Abrir en Gmail</Button>
+              <Button variant="outline" onClick={() => copyText(message, 'Mensaje copiado')} className="gap-2"><Copy className="w-4 h-4" /> Copiar</Button>
+              <Button variant="ghost" onClick={() => window.open(context.portal, '_blank', 'noopener')} className="gap-2"><ExternalLink className="w-4 h-4" /> Ver su portal</Button>
+            </div>
+            {(!artist.phone || !artist.email) && <p className="text-xs text-text-secondary">{!artist.phone && !artist.email ? 'Añade su teléfono o email para abrir el mensaje ya preparado.' : !artist.phone ? 'Falta su teléfono para WhatsApp.' : 'Falta su email para Gmail.'}</p>}
+          </section>
+        )}
       </div>
     </div>
   );

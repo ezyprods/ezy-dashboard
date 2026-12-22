@@ -1,201 +1,121 @@
 'use client';
 
-import { useState } from 'react';
-import { Button } from "@/components/ui/Button";
-import { Plus, Search, DollarSign, ArrowUpRight, ArrowDownRight, CheckCircle2, Clock, Folder, Banknote, ArrowRightLeft, Smartphone, CreditCard } from "lucide-react";
-import { usePayments } from "@/lib/hooks/usePayments";
-import { useArtists } from "@/lib/hooks/useArtists";
-import { PAYMENT_METHOD_LABELS, PAYMENT_STATUS_CONFIG } from "@/lib/constants";
-import { getPaymentMethodIcon } from "@/lib/utils";
-import { NewPaymentModal } from "@/components/payments/NewPaymentModal";
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { Check, CreditCard, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/Button';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { PaymentModal } from '@/components/payments/PaymentModal';
+import { usePayments } from '@/lib/hooks/usePayments';
+import { useArtists } from '@/lib/hooks/useArtists';
+import { PAYMENT_METHOD_LABELS, PAYMENT_STATUS_CONFIG } from '@/lib/constants';
+import { customConfirm } from '@/lib/dialog';
+import { cn, formatCurrency } from '@/lib/utils';
+import type { Payment } from '@/types';
+
+type Filter = 'all' | 'open' | 'paid';
+const FILTERS: [Filter, string][] = [['all', 'Todos'], ['open', 'Por cobrar'], ['paid', 'Cobrados']];
+const sum = (list: Payment[]) => list.reduce((total, p) => total + p.amount, 0);
+const dateLabel = (iso: string) => new Date(iso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export default function PaymentsPage() {
-  const { payments, updatePaymentStatus, isLoading } = usePayments();
-  const { activeArtists } = useArtists();
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const { payments, isLoading, error, fetchPayments, updatePayment, deletePayment } = usePayments();
+  const { artists } = useArtists();
+  const [modal, setModal] = useState<{ open: boolean; payment: Payment | null }>({ open: false, payment: null });
+  const [filter, setFilter] = useState<Filter>('all');
 
-  const totalIngresos = payments.filter(p => p.status === 'paid').reduce((acc, p) => acc + p.amount, 0);
-  const totalPendiente = payments.filter(p => p.status === 'pending').reduce((acc, p) => acc + p.amount, 0);
+  const names = useMemo(() => new Map(artists.map(a => [a.id, a.name])), [artists]);
+  const sorted = useMemo(() => [...payments].sort((a, b) => b.date.localeCompare(a.date)), [payments]);
+  const paid = sorted.filter(p => p.status === 'paid');
+  const open = sorted.filter(p => p.status !== 'paid');
+  const visible = filter === 'paid' ? paid : filter === 'open' ? open : sorted;
+  const year = String(new Date().getFullYear());
 
-  const getArtistName = (id: string) => {
-    return activeArtists.find(a => a.id === id)?.name || 'Artista desconocido';
+  const markPaid = async (payment: Payment) => {
+    const result = await updatePayment(payment.id, { status: 'paid' });
+    if (!result.success) toast.error(result.error || 'No se pudo actualizar el pago');
+  };
+  const remove = async (payment: Payment) => {
+    if (!await customConfirm(`Se eliminará «${payment.concept || 'Pago'}» (${formatCurrency(payment.amount)}).`, 'Eliminar pago')) return;
+    const result = await deletePayment(payment.id);
+    if (result.success) toast.success('Pago eliminado');
+    else toast.error(result.error || 'No se pudo eliminar el pago');
   };
 
+  const totals = [
+    { label: 'Por cobrar', value: sum(open), tone: 'text-warning' },
+    { label: `Cobrado en ${year}`, value: sum(paid.filter(p => p.date.startsWith(year))), tone: 'text-success' },
+    { label: 'Cobrado en total', value: sum(paid), tone: 'text-text-primary' },
+  ];
+
   return (
-    <div className="space-y-6 animate-fade-in pb-10">
-      <NewPaymentModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} />
+    <div className="space-y-5 animate-fade-in pb-6">
+      <PaymentModal isOpen={modal.open} payment={modal.payment} onClose={() => setModal({ open: false, payment: null })} />
+      <PageHeader
+        title="Pagos"
+        description="Lo que has cobrado y lo que falta por cobrar"
+        actions={<Button onClick={() => setModal({ open: true, payment: null })} className="gap-2"><Plus className="w-4 h-4" /> Registrar pago</Button>}
+      />
 
-      {/* Header section */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-text-primary">Pagos</h1>
-          <p className="text-text-secondary mt-1">Controla tus ingresos y cobros pendientes.</p>
-        </div>
-        <Button onClick={() => setIsModalOpen(true)}>
-          <Plus className="w-4 h-4 mr-2" /> Registrar Pago
-        </Button>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {totals.map(t => (
+          <div key={t.label} className="rounded-2xl p-4 md:p-5 bg-surface-elevated border border-border flex sm:block items-center justify-between">
+            <p className="text-sm text-text-secondary">{t.label}</p>
+            <p className={cn('text-xl md:text-2xl font-bold sm:mt-1 tabular-nums', t.tone)}>{formatCurrency(t.value)}</p>
+          </div>
+        ))}
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-6">
-        <div className="glass rounded-xl p-6 border border-border">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-medium text-text-secondary">Ingresos Totales</h3>
-            <div className="w-10 h-10 rounded-full bg-success/10 flex items-center justify-center">
-              <DollarSign className="w-5 h-5 text-success" />
-            </div>
-          </div>
-          <p className="text-xl md:text-3xl font-bold text-text-primary">{totalIngresos.toFixed(2)}€</p>
-          <div className="flex items-center gap-1 mt-2 text-sm text-success">
-            <ArrowUpRight className="w-4 h-4" /> <span>Recibido</span>
-          </div>
+      {payments.length > 0 && (
+        <div className="inline-flex p-0.5 rounded-xl bg-surface-elevated border border-border h-10">
+          {FILTERS.map(([key, label]) => (
+            <button key={key} type="button" onClick={() => setFilter(key)} aria-pressed={filter === key} className={cn('px-3 rounded-lg text-xs font-semibold', filter === key ? 'bg-surface text-text-primary shadow-sm' : 'text-text-secondary')}>{label}</button>
+          ))}
         </div>
+      )}
 
-        <div className="glass rounded-xl p-6 border border-border">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-medium text-text-secondary">Pendiente de Cobro</h3>
-            <div className="w-10 h-10 rounded-full bg-warning/10 flex items-center justify-center">
-              <Clock className="w-5 h-5 text-warning" />
-            </div>
-          </div>
-          <p className="text-xl md:text-3xl font-bold text-text-primary">{totalPendiente.toFixed(2)}€</p>
-          <div className="flex items-center gap-1 mt-2 text-sm text-warning">
-            <ArrowDownRight className="w-4 h-4" /> <span>Por recibir</span>
-          </div>
+      {isLoading && payments.length === 0 ? (
+        <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-accent" /></div>
+      ) : error ? (
+        <div className="py-12 text-center rounded-2xl border border-border bg-surface-elevated">
+          <p className="text-sm text-text-secondary mb-3">No se pudieron cargar los pagos.</p>
+          <Button variant="outline" size="sm" onClick={() => fetchPayments(true)}>Reintentar</Button>
         </div>
-      </div>
-
-      {/* Table — Desktop only */}
-      <div className="glass rounded-xl border border-border overflow-hidden hidden md:block">
-        <div className="p-4 border-b border-border/50 flex justify-between items-center bg-surface/50">
-          <h3 className="font-medium text-lg">Historial de Pagos</h3>
+      ) : visible.length === 0 ? (
+        <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-border">
+          <CreditCard className="w-8 h-8 mx-auto mb-3 text-text-secondary/50" />
+          <p className="font-medium text-text-primary">{payments.length === 0 ? 'Aún no hay pagos registrados' : 'No hay pagos en este filtro'}</p>
+          {payments.length === 0 && <p className="text-sm text-text-secondary mt-1">Registra un cobro o un anticipo y aparecerá aquí.</p>}
         </div>
-        
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-border/50 text-text-secondary text-sm">
-                <th className="p-4 font-medium">Fecha</th>
-                <th className="p-4 font-medium">Artista</th>
-                <th className="p-4 font-medium">Concepto / Proyecto</th>
-                <th className="p-4 font-medium">Cantidad</th>
-                <th className="p-4 font-medium">Estado</th>
-                <th className="p-4 font-medium text-right">Acción</th>
-              </tr>
-            </thead>
-            <tbody>
-              {payments.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="p-8 text-center text-text-secondary">
-                    No hay pagos registrados. Registra tu primer cobro.
-                  </td>
-                </tr>
-              ) : (
-                payments.map(payment => {
-                  const status = PAYMENT_STATUS_CONFIG[payment.status];
-                  return (
-                    <tr key={payment.id} className="border-b border-border/20 hover:bg-surface/30 transition-colors">
-                      <td className="p-4 text-sm text-text-secondary">
-                        {new Date(payment.date).toLocaleDateString()}
-                      </td>
-                      <td className="p-4 font-medium">
-                        {getArtistName(payment.artistId)}
-                      </td>
-                      <td className="p-4 text-sm">
-                        {payment.concept}
-                        {payment.projectId && <div className="text-xs text-accent mt-0.5 flex items-center gap-1"><Folder className="w-3 h-3"/> Vinculado a Proyecto</div>}
-                        <div className="text-xs text-text-secondary mt-1 flex items-center gap-1">
-                          {payment.method === 'cash' ? <Banknote className="w-3 h-3" /> :
-                           payment.method === 'transfer' ? <ArrowRightLeft className="w-3 h-3" /> :
-                           payment.method === 'bizum' ? <Smartphone className="w-3 h-3" /> :
-                           <CreditCard className="w-3 h-3" />}
-                          {PAYMENT_METHOD_LABELS[payment.method]}
-                        </div>
-                      </td>
-                      <td className="p-4 font-bold">
-                        {payment.amount.toFixed(2)}€
-                      </td>
-                      <td className="p-4">
-                        <span className="px-2.5 py-1 rounded-full text-xs font-medium" style={{ backgroundColor: status.bgColor, color: status.color }}>
-                          {status.label}
-                        </span>
-                      </td>
-                      <td className="p-4 text-right">
-                        {payment.status !== 'paid' && (
-                          <button
-                            onClick={() => updatePaymentStatus(payment.id, 'paid')}
-                            className="text-xs text-success hover:bg-success/10 px-3 py-1.5 rounded-lg transition-colors font-medium border border-success/20"
-                          >
-                            Marcar Pagado
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Mobile Cards — visible only on mobile */}
-      <div className="md:hidden space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-lg">Historial de Pagos</h3>
-          <span className="text-xs text-text-secondary">{payments.length} registros</span>
-        </div>
-        {payments.length === 0 ? (
-          <div className="glass rounded-2xl p-10 text-center border border-dashed border-border">
-            <DollarSign className="w-10 h-10 text-text-secondary mx-auto mb-3 opacity-40" />
-            <p className="font-medium text-text-primary">Sin pagos registrados</p>
-            <p className="text-sm text-text-secondary mt-1">Registra tu primer cobro</p>
-            <Button onClick={() => setIsModalOpen(true)} className="mt-4">
-              <Plus className="w-4 h-4 mr-2" /> Registrar Pago
-            </Button>
-          </div>
-        ) : (
-          payments.map(payment => {
-            const status = PAYMENT_STATUS_CONFIG[payment.status];
+      ) : (
+        <ul className="rounded-2xl border border-border bg-surface-elevated divide-y divide-border/60 overflow-hidden">
+          {visible.map(payment => {
+            const status = PAYMENT_STATUS_CONFIG[payment.status] || PAYMENT_STATUS_CONFIG.pending;
+            const name = names.get(payment.artistId);
             return (
-              <div key={payment.id} className="glass rounded-2xl border border-border p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-bold text-text-primary truncate">{getArtistName(payment.artistId)}</p>
-                    <p className="text-sm text-text-secondary truncate mt-0.5">{payment.concept}</p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-bold text-lg text-text-primary">{payment.amount.toFixed(2)}€</p>
-                    <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: status.bgColor, color: status.color }}>
-                      {status.label}
-                    </span>
-                  </div>
+              <li key={payment.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+                <div className="min-w-0 flex-1 basis-48">
+                  <p className="font-semibold text-sm text-text-primary truncate">{payment.concept || 'Sin concepto'}</p>
+                  <p className="text-xs text-text-secondary mt-0.5 truncate">
+                    {name ? <Link href={`/artists/${payment.artistId}`} className="hover:text-accent">{name}</Link> : 'Artista eliminado'}
+                    {' · '}{dateLabel(payment.date)}{' · '}{PAYMENT_METHOD_LABELS[payment.method] || 'Otro'}
+                  </p>
                 </div>
-                <div className="flex items-center justify-between text-xs text-text-secondary border-t border-border/50 pt-2">
-                  <div className="flex items-center gap-1.5">
-                    {payment.method === 'cash' ? <Banknote className="w-3.5 h-3.5" /> :
-                     payment.method === 'transfer' ? <ArrowRightLeft className="w-3.5 h-3.5" /> :
-                     payment.method === 'bizum' ? <Smartphone className="w-3.5 h-3.5" /> :
-                     <CreditCard className="w-3.5 h-3.5" />}
-                    {PAYMENT_METHOD_LABELS[payment.method]}
-                    <span className="text-border mx-1">·</span>
-                    {new Date(payment.date).toLocaleDateString()}
-                  </div>
+                <span className="px-2.5 py-1 rounded-full text-xs font-medium" style={{ backgroundColor: status.bgColor, color: status.color }}>{status.label}</span>
+                <span className="font-bold text-text-primary tabular-nums w-24 text-right">{formatCurrency(payment.amount)}</span>
+                <div className="flex items-center gap-1 ml-auto">
                   {payment.status !== 'paid' && (
-                    <button
-                      onClick={() => updatePaymentStatus(payment.id, 'paid')}
-                      className="text-xs text-success font-semibold px-3 py-1.5 rounded-lg bg-success/10 border border-success/20 min-h-[36px]"
-                    >
-                      ✓ Pagado
-                    </button>
+                    <button type="button" onClick={() => markPaid(payment)} className="h-9 px-3 rounded-lg text-xs font-semibold text-success bg-success/10 hover:bg-success/20 inline-flex items-center gap-1.5"><Check className="w-3.5 h-3.5" /> Cobrado</button>
                   )}
+                  <button type="button" onClick={() => setModal({ open: true, payment })} className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface" aria-label="Editar pago" title="Editar"><Pencil className="w-4 h-4" /></button>
+                  <button type="button" onClick={() => remove(payment)} className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-text-secondary hover:text-error hover:bg-error/10" aria-label="Eliminar pago" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
                 </div>
-              </div>
+              </li>
             );
-          })
-        )}
-      </div>
+          })}
+        </ul>
+      )}
     </div>
   );
 }
