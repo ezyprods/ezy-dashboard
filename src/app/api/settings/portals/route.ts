@@ -1,5 +1,6 @@
-import { NextResponse, after } from 'next/server';
-import { listFolders, findAndReadJsonFile, saveJsonFile } from '@/lib/drive';
+import { NextResponse } from 'next/server';
+import { listFolders, findAndReadJsonFile } from '@/lib/drive';
+import { findJsonFiles, readJsonRef } from '@/lib/studioIndex';
 import { DRIVE_ROOT_FOLDER_ID, isSystemOrSpecialFolder } from '@/lib/constants';
 import type { ArtistConfig, PortalConfig } from '@/types';
 import { randomBytes } from 'crypto';
@@ -17,14 +18,15 @@ export async function GET() {
   const denied = await requireStudio();
   if (denied) return denied;
   try {
-    const [foldersRaw, artistsDbResult] = await Promise.all([
+    const [foldersRaw, artistsDbResult, portalRefs] = await Promise.all([
       listFolders(DRIVE_ROOT_FOLDER_ID).catch(e => {
         if (e.message?.includes('invalid_grant') || e.message?.includes('credentials')) {
           throw new Error('AUTH_REQUIRED');
         }
         throw e;
       }),
-      findAndReadJsonFile<ArtistConfig[]>('ezy_artists_db.json', DRIVE_ROOT_FOLDER_ID).catch(() => null)
+      findAndReadJsonFile<ArtistConfig[]>('ezy_artists_db.json', DRIVE_ROOT_FOLDER_ID).catch(() => null),
+      findJsonFiles('portal_config.json'),
     ]);
     
     const folders = (foldersRaw || []).filter(f => !isSystemOrSpecialFolder(f.name));
@@ -33,11 +35,12 @@ export async function GET() {
     // Resolve portal config for each artist folder in parallel
     const portalDataPromises = folders.map(async (folder) => {
       const syncedData = artistsDb.find(a => a.id === folder.id);
-      const artistName = syncedData ? syncedData.name : folder.name;
+      const artistName = folder.name || syncedData?.name;
       
       let config = null;
       try {
-        config = await findAndReadJsonFile<PortalConfig>('portal_config.json', folder.id!);
+        const ref = portalRefs.get(folder.id!);
+        config = ref ? await readJsonRef<PortalConfig>(ref) : null;
         if (!config) {
           config = {
             artistId: folder.id!,
@@ -47,24 +50,16 @@ export async function GET() {
             createdAt: new Date().toISOString(),
             modules: DEFAULT_MODULES as any
           };
-          // We can save it asynchronously to not block
-          { const toSave = config; after(() => saveJsonFile('portal_config.json', toSave, folder.id!).catch(console.error)); }
         } else if (!config.modules) {
           config.modules = DEFAULT_MODULES as any;
-          { const toSave = config; after(() => saveJsonFile('portal_config.json', toSave, folder.id!).catch(console.error)); }
         } else {
           // Check for missing modules
-          let changed = false;
           const existingTypes = new Set(config.modules.map((m: any) => m.type));
           DEFAULT_MODULES.forEach(defMod => {
             if (!existingTypes.has(defMod.type)) {
               config!.modules!.push({ ...defMod, order: config!.modules!.length } as any);
-              changed = true;
             }
           });
-          if (changed) {
-            { const toSave = config; after(() => saveJsonFile('portal_config.json', toSave, folder.id!).catch(console.error)); }
-          }
         }
       } catch (err) {
         console.error(`Error resolving portal config for artist ${folder.name}:`, err);

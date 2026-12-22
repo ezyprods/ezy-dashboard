@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { findAndReadJsonFile, saveJsonFile, getDriveService } from '@/lib/drive';
 import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
+import { defaultArtistConfig } from '@/lib/defaults';
 import type { Artist, ArtistConfig } from '@/types';
 
 import { requireStudio } from '@/lib/routeAuth';
@@ -27,39 +28,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     // Intentar leer el json
     const config = await findAndReadJsonFile<ArtistConfig>('artist_config.json', id);
 
-    let artist: Artist;
-
-    if (config) {
-      artist = {
-        ...config,
-        driveFolderId: id,
-      };
-    } else {
-      // Artista no inicializado (carpeta antigua de Drive) -> Auto-inicializamos
-      artist = {
-        id: id,
-        name: folderRes.data.name!,
-        genre: [],
-        tags: [],
-        services: [],
-        status: 'active',
-        createdAt: folderRes.data.createdTime || new Date().toISOString(),
-        updatedAt: folderRes.data.createdTime || new Date().toISOString(),
-        driveFolderId: id,
-      };
-      
-      // Guardar en background el json para auto-sincronizar
-      await saveJsonFile('artist_config.json', {
-        id: artist.id,
-        name: artist.name,
-        genre: artist.genre,
-        tags: artist.tags,
-        services: artist.services,
-        status: artist.status,
-        createdAt: artist.createdAt,
-        updatedAt: artist.updatedAt
-      }, id);
-    }
+    const artist: Artist = {
+      ...(config || defaultArtistConfig(id, folderRes.data.name, folderRes.data.createdTime)),
+      name: folderRes.data.name || config?.name || 'Artista',
+      driveFolderId: id,
+    };
 
     return NextResponse.json({ artist });
   } catch (error: any) {
@@ -87,16 +60,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         fields: 'id, name, createdTime',
       }).catch(() => null);
 
-      config = {
-        id: id,
-        name: folderRes?.data?.name || body.name || 'Artista',
-        genre: [],
-        tags: [],
-        services: [],
-        status: 'active',
-        createdAt: folderRes?.data?.createdTime || new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
+      config = defaultArtistConfig(id, folderRes?.data?.name || body.name, folderRes?.data?.createdTime);
     }
 
     // Never persist computed/joined fields sent back by the client

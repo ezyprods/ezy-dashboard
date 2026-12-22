@@ -1,7 +1,24 @@
 import { NextResponse } from 'next/server';
 import { findAndReadJsonFile, getDriveService, saveJsonFile, fetchFoldersRecursively } from '@/lib/drive';
 
+import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
+import { defaultProjectConfig } from '@/lib/defaults';
 import { requireStudio } from '@/lib/routeAuth';
+
+/** Ficha del proyecto; si la carpeta se creó a mano en Drive, una por defecto (sin guardarla). */
+async function readProjectConfig(id: string): Promise<any | null> {
+  const [config, folder] = await Promise.all([
+    findAndReadJsonFile<any>('project_config.json', id),
+    getDriveService().files.get({ fileId: id, fields: 'name, mimeType, parents, createdTime, trashed', supportsAllDrives: true }),
+  ]);
+  const { name, mimeType, parents, createdTime, trashed } = folder.data;
+  if (trashed || mimeType !== 'application/vnd.google-apps.folder') return null;
+  if (config) return { ...config, title: name || config.title };
+  const artistId = parents?.[0];
+  if (!artistId || artistId === DRIVE_ROOT_FOLDER_ID) return null;
+  return defaultProjectConfig(id, artistId, name, createdTime);
+}
+
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = await requireStudio();
   if (denied) return denied;
@@ -10,7 +27,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const { id } = resolvedParams;
 
     // 1. Obtener la configuración del proyecto
-    const config = await findAndReadJsonFile<any>('project_config.json', id);
+    const config = await readProjectConfig(id);
     if (!config) {
       return NextResponse.json({ error: 'Project not found' }, { status: 404 });
     }
@@ -59,7 +76,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const { id } = resolvedParams;
     const body = await request.json();
 
-    const config = await findAndReadJsonFile<any>('project_config.json', id);
+    const config = await readProjectConfig(id);
     if (!config) {
       return NextResponse.json({ error: 'Project not found' }, { status: 404 });
     }

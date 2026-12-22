@@ -92,12 +92,7 @@ export function isSystemOrSpecialFolder(name: string | null | undefined): boolea
   );
 }
 
-// Navigation items
-export const NAV_ITEMS = [
-  { href: '/dashboard', label: 'Dashboard', icon: 'LayoutDashboard' },
-  { href: '/artists', label: 'Artistas', icon: 'Users' },
-  { href: '/personal-projects', label: 'Proyectos Personales', icon: 'Music' },
-  { href: '/payments', label: 'Pagos', icon: 'CreditCard' },
-  { href: '/communications', label: 'Comunicaciones', icon: 'MessageSquare' },
-  { href: '/settings', label: 'Configuración', icon: 'Settings' },
-] as const;
+/** Archivos internos de la plataforma: nunca se enseñan como archivos del artista. */
+export function isSystemFile(name: string | null | undefined, mimeType?: string | null): boolean {
+  return mimeType === 'application/json' || (name || '').toLowerCase().endsWith('.json');
+}

@@ -1,5 +1,5 @@
 import { auth as driveAuth, drive as driveApi } from '@googleapis/drive';
-import { DRIVE_ROOT_FOLDER_ID } from './constants';
+import { DRIVE_ROOT_FOLDER_ID, isSystemFile } from './constants';
 import { getFileType } from './utils';
 import type { DriveFile, FileType } from '@/types';
 
@@ -79,6 +79,8 @@ export async function saveJsonFile(name: string, data: any, parentId: string): P
   const existing = await drive.files.list({ 
     q: query, 
     fields: 'files(id)',
+    // Si hay copias repetidas en la carpeta, siempre se usa la más reciente
+    orderBy: 'modifiedTime desc',
     includeItemsFromAllDrives: true,
     supportsAllDrives: true,
   });
@@ -140,6 +142,8 @@ export async function findAndReadJsonFile<T>(name: string, folderId: string): Pr
   const existing = await drive.files.list({ 
     q: query, 
     fields: 'files(id)',
+    // Si hay copias repetidas en la carpeta, siempre se usa la más reciente
+    orderBy: 'modifiedTime desc',
     includeItemsFromAllDrives: true,
     supportsAllDrives: true,
   });
@@ -208,16 +212,9 @@ export async function fetchFoldersRecursively(drive: any, parentId: string, pare
   } while (pageToken);
   
   // Archivos directos en este parent (ocultamos los de sistema)
-  const SYSTEM_FILES = [
-    'tasks.json', 'project_config.json', 'release_config.json', 
-    'notes.json', 'payments.json', 'payments_db.json', 
-    'artist_config.json', 'portal_config.json', 'portal_feedback.json', 'matrices.json'
-  ];
   const files = items.filter((f: any) => 
     f.mimeType !== 'application/vnd.google-apps.folder' && 
-    !SYSTEM_FILES.includes(f.name) &&
-    !f.name?.endsWith('.json') &&
-    f.mimeType !== 'application/json'
+    !isSystemFile(f.name, f.mimeType)
   ).map((f: any) => {
     const expiresAt = f.appProperties?.expiresAt ? parseInt(f.appProperties.expiresAt, 10) : null;
     return {
@@ -227,11 +224,8 @@ export async function fetchFoldersRecursively(drive: any, parentId: string, pare
       expiresAt,
     };
   }).filter((f: any) => {
-    if (f.expiresAt && f.expiresAt < Date.now()) {
-      drive.files.delete({ fileId: f.id, supportsAllDrives: true }).catch(console.error);
-      return false;
-    }
-    return true;
+    // Caducado: se oculta ya; la limpieza diaria lo lleva a la papelera
+    return !(f.expiresAt && f.expiresAt < Date.now());
   });
   rootFiles = files;
 
@@ -330,7 +324,8 @@ export async function setFileExpiration(fileId: string, expirationTimestamp: num
 }
 
 /**
- * Escanea y elimina automáticamente todos los archivos cuya fecha de expiración haya pasado.
+ * Mueve a la papelera de Drive los archivos cuya fecha de expiración ha pasado. Se pueden
+ * recuperar durante 30 días; después los borra Google.
  * Retorna los archivos eliminados y el total limpiado.
  */
 export async function cleanupExpiredFiles(): Promise<{ deletedCount: number; deletedFiles: { id: string; name: string; expiredAt: number }[] }> {
@@ -365,7 +360,7 @@ export async function cleanupExpiredFiles(): Promise<{ deletedCount: number; del
       const expiresAt = file.appProperties?.expiresAt ? parseInt(file.appProperties.expiresAt, 10) : null;
       if (expiresAt && expiresAt <= now) {
         try {
-          await drive.files.delete({ fileId: file.id, supportsAllDrives: true });
+          await trashFile(file.id);
           deletedFiles.push({
             id: file.id,
             name: file.name || 'Sin nombre',
@@ -387,13 +382,11 @@ export async function cleanupExpiredFiles(): Promise<{ deletedCount: number; del
   }
 }
 
-/**
- * Elimina un archivo permanentemente de Drive
- */
-export async function deleteFile(fileId: string): Promise<void> {
-  const drive = getDriveService();
-  await drive.files.delete({
+/** Mueve un archivo o carpeta a la papelera de Drive (recuperable durante 30 días). */
+export async function trashFile(fileId: string): Promise<void> {
+  await getDriveService().files.update({
     fileId,
+    requestBody: { trashed: true },
     supportsAllDrives: true,
   });
 }

@@ -14,6 +14,17 @@ const DEFAULT_MODULES = [
   { id: 'beats', type: 'beats', isVisible: true, order: -1, title: 'Beats para ti' },
 ];
 
+const defaultPortalConfig = (id: string): PortalConfig => ({
+  artistId: id,
+  token: randomBytes(16).toString('hex'),
+  producerName: 'EZY Studio',
+  showFeedback: true,
+  welcomeMessage: '',
+  hiddenProjectIds: [],
+  createdAt: new Date().toISOString(),
+  modules: DEFAULT_MODULES as any,
+});
+
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = await requireStudio();
   if (denied) return denied;
@@ -22,33 +33,18 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     let config = await findAndReadJsonFile<PortalConfig>('portal_config.json', id);
     
     if (!config) {
-      config = {
-        artistId: id,
-        token: randomBytes(16).toString('hex'),
-        producerName: 'EZY Studio',
-        showFeedback: true,
-        welcomeMessage: '',
-        hiddenProjectIds: [],
-        createdAt: new Date().toISOString(),
-        modules: DEFAULT_MODULES as any
-      };
-      await saveJsonFile('portal_config.json', config, id);
+      // Se guarda al cambiar algo, no por mirar
+      config = defaultPortalConfig(id);
     } else {
-      let changed = false;
       if (!config.modules) {
         config.modules = DEFAULT_MODULES as any;
-        changed = true;
       } else {
         const existingTypes = new Set(config.modules.map((m: any) => m.type));
         DEFAULT_MODULES.forEach(defMod => {
           if (!existingTypes.has(defMod.type)) {
             config!.modules!.push({ ...defMod, order: defMod.type === 'beats' ? -1 : config!.modules!.length } as any);
-            changed = true;
           }
         });
-      }
-      if (changed) {
-        await saveJsonFile('portal_config.json', config, id);
       }
     }
     
@@ -66,10 +62,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const body = await request.json();
     
-    const config = await findAndReadJsonFile<PortalConfig>('portal_config.json', id);
-    if (!config) {
-      return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    }
+    const config = (await findAndReadJsonFile<PortalConfig>('portal_config.json', id)) || defaultPortalConfig(id);
     
     // The artist id and portal token can never be changed from the client
     const { token: _token, artistId: _artistId, createdAt: _createdAt, ...safeBody } = body || {};

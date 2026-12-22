@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { findAndReadJsonFile, saveJsonFile } from '@/lib/drive';
+import { findAndReadJsonFile, getDriveService, saveJsonFile } from '@/lib/drive';
+import { defaultArtistConfig } from '@/lib/defaults';
 import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
 import { isArtistFolder, portalNotFound } from '@/lib/driveScope';
 import { requireStudioOrPortalSession } from '@/lib/routeAuth';
@@ -31,8 +32,11 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: 'El teléfono no parece válido' }, { status: 400 });
     }
 
-    const config = await findAndReadJsonFile<any>('artist_config.json', id);
-    if (!config) return NextResponse.json({ error: 'Artist not found' }, { status: 404 });
+    let config = await findAndReadJsonFile<any>('artist_config.json', id);
+    if (!config) {
+      const folder = await getDriveService().files.get({ fileId: id, fields: 'name, createdTime', supportsAllDrives: true });
+      config = defaultArtistConfig(id, folder.data.name, folder.data.createdTime);
+    }
 
     const withContact = (entry: any) => {
       const next = { ...entry, updatedAt: new Date().toISOString() };
@@ -44,7 +48,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     await saveJsonFile('artist_config.json', updated, id);
 
     // The dashboard (and the upload notifications) read the artist list from the global db
-    const artistsDb = (await findAndReadJsonFile<any[]>('ezy_artists_db.json', DRIVE_ROOT_FOLDER_ID).catch(() => null)) || [];
+    const artistsDb = (await findAndReadJsonFile<any[]>('ezy_artists_db.json', DRIVE_ROOT_FOLDER_ID)) || [];
     const index = artistsDb.findIndex(a => a?.id === id);
     if (index !== -1) artistsDb[index] = withContact(artistsDb[index]);
     else artistsDb.push(updated);

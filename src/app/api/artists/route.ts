@@ -1,8 +1,8 @@
 export const dynamic = 'force-dynamic';
-export const revalidate = 0;
-export const fetchCache = 'force-no-store';
 import { NextResponse } from 'next/server';
-import { listFolders, findAndReadJsonFile, createFolder, saveJsonFile } from '@/lib/drive';
+import { findAndReadJsonFile, createFolder, saveJsonFile } from '@/lib/drive';
+import { findJsonFiles, listAllFolders, mapLimit, projectsByArtist, readJsonRef } from '@/lib/studioIndex';
+import { defaultArtistConfig } from '@/lib/defaults';
 import { DRIVE_ROOT_FOLDER_ID, ARTIST_FOLDER_STRUCTURE, isSystemOrSpecialFolder } from '@/lib/constants';
 import type { Artist, ArtistConfig, CreateArtistInput } from '@/types';
 
@@ -11,49 +11,39 @@ export async function GET() {
   const denied = await requireStudio();
   if (denied) return denied;
   try {
-    const [foldersRaw, artistsDbResult] = await Promise.all([
-      listFolders(DRIVE_ROOT_FOLDER_ID).catch(e => {
-        if (e.message?.includes('invalid_grant') || e.message?.includes('credentials')) {
-          throw new Error('AUTH_REQUIRED');
-        }
-        throw e;
-      }),
-      findAndReadJsonFile<ArtistConfig[]>('ezy_artists_db.json', DRIVE_ROOT_FOLDER_ID).catch(() => null)
+    const [folders, dbRefs, configRefs] = await Promise.all([
+      listAllFolders(),
+      findJsonFiles('ezy_artists_db.json'),
+      findJsonFiles('artist_config.json'),
     ]);
-    
-    const folders = (foldersRaw || []).filter(f => !isSystemOrSpecialFolder(f.name));
-    const artistsDb = artistsDbResult || [];
-    
-    const validArtists: Artist[] = folders.map((folder) => {
-      const syncedData = artistsDb.find(a => a.id === folder.id);
-      
-      // activeProjects entries may be objects ({ id, title, type }) → always expose a string
-      const firstActive: any = syncedData?.pulseStats?.activeProjects?.[0];
-      const storedActive: any = (syncedData as any)?.activeProject;
-      const toName = (v: any) => (typeof v === 'string' ? v : v?.title || v?.name || '');
-      const lastProjectName = toName(storedActive) || toName(firstActive) || 'Sin proyectos';
+    const dbRef = dbRefs.get(DRIVE_ROOT_FOLDER_ID);
+    const db = (dbRef && await readJsonRef<ArtistConfig[]>(dbRef)) || [];
+    const known = new Map(db.map(a => [a.id, a]));
+    const artistFolders = [...folders.values()]
+      .filter(f => f.parent === DRIVE_ROOT_FOLDER_ID && !isSystemOrSpecialFolder(f.name))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));
+    const projects = projectsByArtist(folders);
 
-      const artistBase = syncedData ? { ...syncedData, driveFolderId: folder.id! } : {
-        id: folder.id!,
-        name: folder.name!,
-        genre: [],
-        tags: [],
-        services: [],
-        status: 'active' as const,
-        createdAt: folder.createdTime || new Date().toISOString(),
-        updatedAt: folder.createdTime || new Date().toISOString(),
-        driveFolderId: folder.id!,
-      };
-
+    // Los que no están en el índice global se leen de su propia ficha (si la tienen)
+    const artists = await mapLimit(artistFolders, 10, async (folder): Promise<Artist> => {
+      const ref = configRefs.get(folder.id);
+      const config = known.get(folder.id) || (ref ? await readJsonRef<ArtistConfig>(ref) : null);
+      const { pulseStats: _old, ...rest } = config || defaultArtistConfig(folder.id, folder.name, folder.createdTime);
+      const own = projects.get(folder.id) || [];
       return {
-        ...artistBase,
-        activeProject: lastProjectName,
-      } as Artist;
+        ...rest,
+        id: folder.id,
+        // Manda el nombre de la carpeta: puede haberse cambiado en Drive
+        name: folder.name || rest.name,
+        driveFolderId: folder.id,
+        projectCount: own.length,
+        activeProject: own[0]?.name,
+      };
     });
 
-    return NextResponse.json({ artists: validArtists });
+    return NextResponse.json({ artists });
   } catch (error: any) {
-    if (error.message === 'AUTH_REQUIRED') {
+    if (error.message?.includes('invalid_grant') || error.message?.includes('credentials')) {
       return NextResponse.json({ artists: [], needsAuth: true, error: 'Token de Google expirado o inválido. Debes reconectar.' });
     }
     console.error('API /artists GET error:', error);

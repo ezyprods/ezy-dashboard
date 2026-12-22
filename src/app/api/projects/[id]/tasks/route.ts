@@ -68,12 +68,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const { id } = resolvedParams;
     const body: Partial<StoredBoard> = await request.json();
 
-    let existing: StoredBoard = { groups: [] };
-    try {
-      existing = migrateOldFormat(await findAndReadJsonFile<any>('tasks.json', id));
-    } catch (e) {
-      // Ignorar si no existe
-    }
+    // Si la lectura falla no se guarda nada: escribir sobre un «vacío» borraría lo que hubiera
+    const existing: StoredBoard = migrateOldFormat(await findAndReadJsonFile<any>('tasks.json', id));
 
     const board: StoredBoard = { ...existing };
 

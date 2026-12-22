@@ -39,24 +39,6 @@ function ImagePreview({ item }: { item: DriveItem }) {
   );
 }
 
-function VideoPreview({ item }: { item: DriveItem }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [item.id]);
-  if (failed) return <DriveFrame item={item} />;
-  return (
-    <video
-      key={item.id}
-      src={`/api/files/${item.id}?inline=true`}
-      poster={sizedThumbnail(item.thumbnailLink, 1280)}
-      controls
-      autoPlay
-      playsInline
-      onError={() => setFailed(true)}
-      className="max-w-full max-h-full rounded-lg bg-black"
-    />
-  );
-}
-
 function DriveFrame({ item, src }: { item: DriveItem; src?: string }) {
   const [loaded, setLoaded] = useState(false);
   useEffect(() => setLoaded(false), [item.id]);
@@ -139,10 +121,11 @@ function Fallback({ item }: { item: DriveItem }) {
 function PreviewBody({ item }: { item: DriveItem }) {
   switch (item.kind) {
     case 'image': return <ImagePreview item={item} />;
-    case 'video': return <VideoPreview item={item} />;
     case 'audio': return <AudioPreview item={item} />;
     case 'pdf':
     case 'text': return <DriveFrame item={item} src={`/api/files/${item.id}?inline=true`} />;
+    // Los vídeos van con el reproductor de Drive: por la web gastarían el límite de Vercel
+    case 'video':
     case 'doc':
     case 'sheet':
     case 'slides': return <DriveFrame item={item} />;

@@ -1,7 +1,9 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
-import { listFolders, findAndReadJsonFile, createFolder, saveJsonFile } from '@/lib/drive';
-import { PROJECT_FOLDER_STRUCTURE, isSystemOrSpecialFolder } from '@/lib/constants';
+import { listFolders, createFolder, saveJsonFile } from '@/lib/drive';
+import { PROJECT_FOLDER_STRUCTURE } from '@/lib/constants';
+import { defaultProjectConfig } from '@/lib/defaults';
+import { findJsonFiles, isProjectFolderName, mapLimit, readJsonRef } from '@/lib/studioIndex';
 import type { Project, CreateProjectInput } from '@/types';
 
 import { requireStudio } from '@/lib/routeAuth';
@@ -17,54 +19,20 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'artistId is required' }, { status: 400 });
     }
 
-    // 1. Obtener todas las carpetas dentro del artista
-    const folders = await listFolders(artistId);
-    
-    // 2. Filtrar subcarpetas estándar (como 'Images')
-    // Carpetas del sistema del artista que no son proyectos (mismo criterio que el portal)
-    const excludeFolders = new Set([
-      'Images', 'images', 'Releases', 'releases',
-      '01_Legal_y_Contratos', '02_Diseño_y_Media', '03_Lanzamientos_y_Proyectos', '02_Bounces_y_Grabaciones',
-      'Bounces', 'bounces', 'Documents', 'documents', 'Contracts', 'contracts', 'Stems', 'stems'
-    ]);
-    const projectFolders = folders.filter(f => !excludeFolders.has(f.name || '') && !isSystemOrSpecialFolder(f.name));
-
-    // 3. Leer project_config.json en paralelo para carga rápida y ágil
-    const projectPromises = projectFolders.map(async (folder) => {
-      try {
-        const config = await findAndReadJsonFile<Project>('project_config.json', folder.id!);
-        if (config) {
-          // The folder name is the source of truth for the title (it may have been renamed in Drive)
-          return { ...config, id: folder.id!, title: folder.name || config.title, driveFolderId: folder.id!, driveUrl: folder.webViewLink };
-        } else {
-          // Es una subcarpeta antigua que no fue creada por la app. Auto-inicializar como proyecto.
-          const now = new Date().toISOString();
-          const newProject: Project = {
-            id: folder.id!,
-            artistId: artistId,
-            title: folder.name || 'Proyecto sin título',
-            type: 'single', // default
-            status: 'active',
-            songs: [],
-            createdAt: now,
-            updatedAt: now,
-            driveFolderId: folder.id!,
-            driveUrl: folder.webViewLink,
-          };
-          
-          // Guardar
-          await saveJsonFile('project_config.json', newProject, folder.id!);
-          
-          return newProject;
-        }
-      } catch (err) {
-        console.error(`Error procesando proyecto ${folder.id}:`, err);
-        return null;
-      }
+    // La carpeta manda (título incluido); la ficha añade tipo, estado, fechas…
+    const [folders, refs] = await Promise.all([listFolders(artistId), findJsonFiles('project_config.json')]);
+    const validProjects = await mapLimit(folders.filter(f => isProjectFolderName(f.name)), 12, async (folder): Promise<Project> => {
+      const ref = refs.get(folder.id!);
+      const config = ref ? await readJsonRef<Project>(ref) : null;
+      return {
+        ...(config || defaultProjectConfig(folder.id!, artistId, folder.name, folder.createdTime)),
+        id: folder.id!,
+        artistId,
+        title: folder.name || config?.title || 'Proyecto sin título',
+        driveFolderId: folder.id!,
+        driveUrl: folder.webViewLink,
+      };
     });
-
-    const results = await Promise.all(projectPromises);
-    const validProjects = results.filter((p): p is Project => p !== null);
 
     return NextResponse.json({ projects: validProjects });
   } catch (error: any) {

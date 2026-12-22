@@ -1189,7 +1189,7 @@ export function useExplorerController({ rootId, rootName, scope }: ExplorerProps
     e.dataTransfer.setData(INTERNAL_DRAG_TYPE, JSON.stringify(ids));
     if (ids.length === 1 && !item.isFolder) {
       // Lets the file be dropped onto the desktop / WhatsApp Web / other apps (Chromium)
-      const src = item.kind === 'audio' ? `/api/audio/${item.id}` : `/api/files/${item.id}?download=true`;
+      const src = `/api/files/${item.id}?download=true`;
       e.dataTransfer.setData('DownloadURL', `${item.mimeType}:${item.name}:${window.location.origin}${src}`);
     }
     e.dataTransfer.setData('text/uri-list', ids.map(id => driveUrl(findItem(id) || item)).join('\n'));

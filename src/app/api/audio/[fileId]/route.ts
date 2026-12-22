@@ -11,6 +11,7 @@ const LONG_CACHE = 'public, max-age=86400, s-maxage=604800, stale-while-revalida
 const CHUNK_BYTES = 4 * 1024 * 1024; // keep in sync with public/sw.js
 const TAIL_BYTES = 256 * 1024; // keep in sync with public/sw.js
 const PLAIN_RANGE_BYTES = 8 * 1024 * 1024;
+const MAX_WHOLE_FILE_BYTES = 400 * 1024 * 1024;
 
 /**
  * One fixed slice of a file, as a plain 200 with no Range header involved, which
@@ -126,6 +127,14 @@ async function serveAudio(request: NextRequest, fileId: string): Promise<NextRes
       `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`,
       { headers: fetchHeaders }
     );
+
+    // A long video or a huge session bounce must not go out in one piece: with a Range it is
+    // already capped above, and a whole-file request this big is never a song being played
+    const total = Number(gDriveRes.headers.get('content-length'));
+    if (gDriveRes.ok && !range && total > MAX_WHOLE_FILE_BYTES) {
+      gDriveRes.body?.cancel().catch(() => {});
+      return new NextResponse('File too large to stream: use the download link', { status: 413, headers: { 'Cache-Control': 'no-store' } });
+    }
 
     if (!gDriveRes.ok) {
       console.error(`Google Drive API error for file ${fileId}: ${gDriveRes.status} ${gDriveRes.statusText}`);

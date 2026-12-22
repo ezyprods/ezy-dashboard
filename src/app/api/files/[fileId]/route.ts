@@ -19,6 +19,15 @@ export async function GET(
   return applyPrivacy(await serveFile(request, fileId), access);
 }
 
+const MB = 1024 * 1024;
+
+function canServeInline(meta: { mimeType?: string; size?: string }): boolean {
+  const size = Number(meta.size);
+  if (!meta.mimeType || !Number.isFinite(size)) return false;
+  if (meta.mimeType === 'application/pdf') return size <= 15 * MB;
+  return meta.mimeType.startsWith('text/') && size <= 2 * MB;
+}
+
 async function serveFile(request: NextRequest, fileId: string): Promise<NextResponse> {
   try {
 
@@ -72,29 +81,24 @@ async function serveFile(request: NextRequest, fileId: string): Promise<NextResp
         // Safe to continue if permission already exists
       }
 
-      const forceProxy = request.nextUrl.searchParams.get('proxy') === 'true';
-
-      // Direct streaming & download: redirect directly to Google's CDN to save 100% of Fast Origin Transfer
-      if (!forceProxy) {
-        const directUrl = `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`;
-        const res = NextResponse.redirect(directUrl, { status: 307 });
-        res.headers.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-        res.headers.set('Access-Control-Allow-Origin', '*');
-        return res;
-      }
+      // Direct download: redirect to Google's CDN, 0 bytes of Fast Origin Transfer
+      const directUrl = `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`;
+      const res = NextResponse.redirect(directUrl, { status: 307 });
+      res.headers.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      res.headers.set('Access-Control-Allow-Origin', '*');
+      return res;
     }
 
-    // 3. For inline images, redirect to thumbnail CDN
-    if (meta.mimeType?.startsWith('image/')) {
-      const imgUrl = `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`;
-      const res = NextResponse.redirect(imgUrl, { status: 307 });
-      res.headers.set('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800');
-      return res;
+    // 3. Only small documents the browser shows by itself go through the function. Everything else
+    // (videos above all: one 2.4 GB file cost 3 GB of the 10 GB monthly allowance in a day)
+    // opens in Drive's own player, which costs nothing.
+    if (!canServeInline(meta)) {
+      return NextResponse.redirect(`https://drive.google.com/file/d/${fileId}/preview`, { status: 307 });
     }
 
     const blocked = await originGuard('files');
     if (blocked) return blocked;
-    // 4. Stream binary/media file with Range support (fallback if ?proxy=true)
+    // 4. Stream the document with Range support
     const range = boundedRange(request.headers.get('range'), 16 * 1024 * 1024);
     const fetchHeaders: Record<string, string> = {
       Authorization: `Bearer ${accessToken}`,
@@ -126,9 +130,8 @@ async function serveFile(request: NextRequest, fileId: string): Promise<NextResp
     if (contentRange) responseHeaders.set('Content-Range', contentRange);
     if (contentLength) responseHeaders.set('Content-Length', contentLength);
 
-    const disposition = inline ? 'inline' : 'attachment';
     const safeName = meta.name ? encodeURIComponent(meta.name) : 'archivo';
-    responseHeaders.set('Content-Disposition', `${disposition}; filename*=UTF-8''${safeName}`);
+    responseHeaders.set('Content-Disposition', `inline; filename*=UTF-8''${safeName}`);
     responseHeaders.set('Cache-Control', 'public, max-age=86400');
     responseHeaders.set('Access-Control-Allow-Origin', '*');
 

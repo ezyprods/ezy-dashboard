@@ -52,7 +52,8 @@ function normalizeDb(raw: any): BeatLibraryDb {
 }
 
 export async function readLibraryDb(rootId: string): Promise<BeatLibraryDb> {
-  return normalizeDb(await findAndReadJsonFile<BeatLibraryDb>(LIBRARY_DB_FILE, rootId).catch(() => null));
+  // Sin `catch`: si la lectura falla, guardar después dejaría la biblioteca vacía
+  return normalizeDb(await findAndReadJsonFile<BeatLibraryDb>(LIBRARY_DB_FILE, rootId));
 }
 
 // Serializes read-modify-write cycles inside this server instance

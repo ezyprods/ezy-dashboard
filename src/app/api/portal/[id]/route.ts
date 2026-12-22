@@ -70,7 +70,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!(await isArtistFolder(id))) return portalNotFound();
     const drive = getDriveService();
 
-    const [artistConfig, storedPortalConfig, matricesData, feedbackData, allPayments, beatSends] = await Promise.all([
+    const [storedArtistConfig, storedPortalConfig, matricesData, feedbackData, allPayments, beatSends] = await Promise.all([
       findAndReadJsonFile<any>('artist_config.json', id),
       findAndReadJsonFile<any>('portal_config.json', id).catch(() => null),
       findAndReadJsonFile<any>('matrices.json', id).catch(() => null),
@@ -82,8 +82,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       }),
     ]);
 
+    // Un artista creado directamente en Drive todavía no tiene ficha: su portal funciona igual
+    let artistConfig = storedArtistConfig;
     if (!artistConfig) {
-      return NextResponse.json({ error: 'Artist not found' }, { status: 404 });
+      const folder = await drive.files.get({ fileId: id, fields: 'name', supportsAllDrives: true });
+      artistConfig = { id, name: folder.data.name || 'Artista' };
     }
 
     const portalConfig: any = storedPortalConfig || { modules: DEFAULT_MODULES };
@@ -143,10 +146,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           }
           if (name.endsWith('.json') || item.mimeType === 'application/json' || name.startsWith('.')) continue;
           const expiresAt = item.appProperties?.expiresAt ? parseInt(item.appProperties.expiresAt, 10) : null;
-          if (expiresAt && expiresAt < now) {
-            drive.files.delete({ fileId: item.id, supportsAllDrives: true }).catch(() => {});
-            continue;
-          }
+          if (expiresAt && expiresAt < now) continue; // la limpieza diaria lo lleva a la papelera
           allFiles.push({
             id: item.id,
             name,

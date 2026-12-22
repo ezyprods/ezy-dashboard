@@ -218,7 +218,7 @@ export function FolderExplorerModal({
         label: 'Descargar',
         icon: 'Download',
         action: () => {
-          window.open(item.webContentLink || `/api/files/${item.id}?inline=true`, '_blank');
+          window.open(`/api/files/${item.id}?download=true`, '_blank');
         }
       },
       {

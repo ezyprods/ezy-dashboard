@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { getDriveService } from '@/lib/drive';
+import { isSystemFile } from '@/lib/constants';
 import { Readable } from 'stream';
 
 import { requireStudio } from '@/lib/routeAuth';
@@ -17,18 +18,6 @@ export async function GET(request: Request) {
     }
 
     const drive = getDriveService();
-    
-    const SYSTEM_FILES = [
-      'artist_config.json', 
-      'project_config.json', 
-      'release_config.json', 
-      'notes.json', 
-      'payments.json', 
-      'payments_db.json',
-      'matrices.json',
-      'portal_config.json',
-      'tasks.json'
-    ];
     
     const SYSTEM_FOLDERS = [
       'Images',
@@ -64,14 +53,11 @@ export async function GET(request: Request) {
       const result: any[] = [];
       for (const file of files) {
         const name = file.name || '';
-        if (SYSTEM_FILES.includes(name) || SYSTEM_FOLDERS.includes(name)) continue;
+        if (isSystemFile(name, file.mimeType) || SYSTEM_FOLDERS.includes(name)) continue;
 
-        // Expired temporary files are deleted in the background and hidden
+        // Caducado: se oculta ya; la limpieza diaria lo lleva a la papelera
         const expiresAt = file.appProperties?.expiresAt ? parseInt(file.appProperties.expiresAt, 10) : null;
-        if (expiresAt && expiresAt < now) {
-          drive.files.delete({ fileId: file.id!, supportsAllDrives: true }).catch(console.error);
-          continue;
-        }
+        if (expiresAt && expiresAt < now) continue;
 
         result.push({
           ...file,

@@ -65,8 +65,10 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   const drive = getDriveService();
   
   try {
-    await drive.files.delete({
+    // A la papelera (recuperable 30 días), nunca borrado definitivo
+    await drive.files.update({
       fileId: id,
+      requestBody: { trashed: true },
       supportsAllDrives: true,
     });
     return NextResponse.json({ success: true });

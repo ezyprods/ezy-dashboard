@@ -5,7 +5,7 @@ import { requireStudio } from '@/lib/routeAuth';
 export const dynamic = 'force-dynamic';
 
 async function read(id: string) {
-  const data = (await findAndReadJsonFile<any>('portal_feedback.json', id).catch(() => null)) || { feedback: [] };
+  const data = (await findAndReadJsonFile<any>('portal_feedback.json', id)) || { feedback: [] };
   if (!Array.isArray(data.feedback)) data.feedback = [];
   return data;
 }

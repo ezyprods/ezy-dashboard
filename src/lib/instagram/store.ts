@@ -185,7 +185,7 @@ export async function readSettings(): Promise<IgSettings> {
   const { root } = await getFolders();
   const id = await findFileId(SETTINGS_FILE, root);
   if (!id) return DEFAULT_SETTINGS;
-  const s: Partial<IgSettings> = await readJson<Partial<IgSettings>>(id).catch(() => ({}));
+  const s = await readJson<Partial<IgSettings>>(id);
   return {
     hashtagSets: Array.isArray(s.hashtagSets) ? s.hashtagSets : DEFAULT_SETTINGS.hashtagSets,
     captionTemplates: Array.isArray(s.captionTemplates) ? s.captionTemplates : DEFAULT_SETTINGS.captionTemplates,
@@ -349,7 +349,7 @@ export async function savePost(post: IgPost): Promise<IgPost> {
 
 export async function deletePost(postId: string): Promise<void> {
   const fileId = await postFileId(postId);
-  if (fileId) await getDriveService().files.delete({ fileId, supportsAllDrives: true });
+  if (fileId) await getDriveService().files.update({ fileId, requestBody: { trashed: true }, supportsAllDrives: true });
   fileIdByPost.delete(postId);
   postCache.delete(postId);
 }
