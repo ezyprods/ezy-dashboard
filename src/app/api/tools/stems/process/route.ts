@@ -209,7 +209,7 @@ export async function POST(req: NextRequest) {
         let hasLocalDemucs = false;
         if (!isVercel && file) {
           try {
-            const { execSync } = require('child_process');
+            const { execSync } = await import('node:child_process');
             execSync('python -c "import demucs"', { stdio: 'ignore', timeout: 3000 });
             hasLocalDemucs = true;
           } catch {

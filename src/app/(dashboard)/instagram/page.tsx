@@ -421,7 +421,7 @@ function InstagramPageInner() {
             <InstagramIcon className="w-6 h-6 text-white" />
           </div>
           <div>
-            <h1 className="text-3xl font-bold text-text-primary">Instagram</h1>
+            <h1 className="text-2xl md:text-3xl font-black text-text-primary tracking-tight">Instagram</h1>
             <p className="text-text-secondary mt-0.5 text-sm">
               {next ? <>Próxima: <b className="text-text-primary font-medium">{dayLabel(next.scheduledFor).split(' · ')[0]} {timeFmt.format(new Date(next.scheduledFor))}</b> · {FORMAT_LABEL[next.format]}</> : 'Publica al momento o programa tu contenido.'}
             </p>

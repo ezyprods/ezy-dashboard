@@ -231,7 +231,7 @@ export async function downloadVerifiedVideo(
   if (errors.some((e) => /confirm you.re not a bot|Sign in to confirm/i.test(e))) {
     // Datacenter IPs (Vercel) get this; the home PC is the way around needing cookies.
     throw new Error(homeOnline
-      ? `No se pudo descargar. ${errors[0]}`
+      ? 'YouTube pide verificación para este vídeo y ahora no deja descargarlo. Prueba más tarde o busca otra subida de la misma canción.'
       : 'El PC de casa está apagado o sin internet, y YouTube bloquea la descarga desde el servidor. Enciéndelo y pulsa Reintentar.');
   }
   throw new Error(`No se pudo obtener el audio completo (${errors.join(' | ')})`);

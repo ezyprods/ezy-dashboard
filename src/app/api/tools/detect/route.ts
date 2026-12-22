@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { spawn } from 'child_process';
 import { writeFile, unlink } from 'fs/promises';
-// @ts-ignore
+// @ts-expect-error: el paquete no trae tipos
 import MusicTempo from 'music-tempo';
-// @ts-ignore
 import Meyda from 'meyda';
 import { resolveFfmpegPath, uniqueTempPath } from '@/lib/serverFiles';
 
@@ -106,7 +105,7 @@ export async function POST(req: NextRequest) {
           console.error('BPM error', e); 
         }
         
-        let chromagram = new Array(12).fill(0);
+        const chromagram = new Array(12).fill(0);
         const bufferSize = 4096;
         Meyda.bufferSize = bufferSize;
         Meyda.sampleRate = 22050;

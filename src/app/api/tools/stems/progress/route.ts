@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
 
   // ── MODO 1: JSON Polling directo (Stateless / Fallback) ──
   if (wantsJson) {
-    let task = taskId ? stemsTasks.get(taskId) : null;
+    const task = taskId ? stemsTasks.get(taskId) : null;
 
     if (predictionId && token) {
       try {
@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
       const client = { id: taskId || predictionId!, controller };
       stemsClients.add(client);
       
-      let existingTask = taskId ? stemsTasks.get(taskId) : null;
+      const existingTask = taskId ? stemsTasks.get(taskId) : null;
       if (existingTask) {
         controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'update', task: existingTask })}\n\n`));
       }

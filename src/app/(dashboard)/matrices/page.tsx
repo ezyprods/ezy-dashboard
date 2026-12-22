@@ -1,9 +1,12 @@
 'use client';
 
 import { useState, useEffect, useRef, Suspense } from 'react';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Loader2, Plus, Table2, Trash2, Calendar, FileText, ChevronRight, User, ArrowLeft, Search, ChevronDown, Check, Pencil, Copy, Link as LinkIcon, CheckCircle2, RotateCcw, BoxSelect, X, MoreVertical } from 'lucide-react';
+import { Loader2, Plus, Table2, ChevronRight, ArrowLeft, Search, Check, Pencil, X, MoreVertical } from 'lucide-react';
+import { format, parseISO } from 'date-fns';
+import { es } from 'date-fns/locale';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { matrixProgress, openCells } from '@/lib/matrixStats';
 import { Button } from '@/components/ui/Button';
 import { ProductionGridBoard } from '@/components/projects/ProductionGrid';
 import { customAlert, customConfirm, customPrompt } from '@/lib/dialog';
@@ -19,6 +22,7 @@ function MatricesContent() {
     completedMatrices, 
     artists, 
     matricesLoading: isLoading, 
+    matricesError,
     fetchMatrices, 
     fetchArtists,
     setMatrices, 
@@ -356,7 +360,7 @@ function MatricesContent() {
     showMenu(rect.left, rect.bottom + 5, getMatrixMenuItems(matrix, isCompleted));
   };
 
-  if (isLoading && !activeMatrix) {
+  if (isLoading && !activeMatrix && matrices.length === 0 && completedMatrices.length === 0) {
     return (
       <div className="flex justify-center items-center h-96">
         <Loader2 className="w-8 h-8 animate-spin text-accent" />
@@ -366,7 +370,7 @@ function MatricesContent() {
 
   if (activeMatrix) {
     return (
-      <div className="space-y-6 animate-fade-in pb-20">
+      <div className="space-y-5 animate-fade-in pb-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <Button 
@@ -376,7 +380,7 @@ function MatricesContent() {
               className="text-text-secondary hover:text-text-primary px-2.5 h-8 text-xs shrink-0"
             >
               <ArrowLeft className="w-4 h-4 mr-1.5" />
-              Volver a Matrices
+              Matrices
             </Button>
             <ChevronRight className="w-3.5 h-3.5 text-text-secondary/50 shrink-0 hidden sm:block" />
             <span 
@@ -425,205 +429,88 @@ function MatricesContent() {
     normalize(m.artistName).includes(query)
   );
 
-  return (
-    <div className="space-y-6 animate-fade-in pb-20">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl md:text-2xl font-bold text-text-primary">Matrices de Producción</h1>
-          <p className="text-sm text-text-secondary mt-1 hidden sm:block">Crea, visualiza y gestiona las tareas y fases de todos tus artistas de forma unificada.</p>
-        </div>
-        
-        <div className="flex items-center gap-3">
-          {/* Search bar */}
-          <div className="relative min-w-[220px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-text-secondary pointer-events-none" />
-            <input 
-              type="text"
-              placeholder="Buscar matriz o artista..."
-              value={searchTermQuery}
-              onChange={(e) => setSearchTermQuery(e.target.value)}
-              className="w-full pl-8 pr-8 py-1.5 text-xs bg-surface border border-border/80 rounded-xl text-text-primary placeholder:text-text-secondary/60 focus:outline-none focus:ring-1 focus:ring-accent"
-            />
-            {searchTermQuery && (
-              <button 
-                onClick={() => setSearchTermQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-secondary hover:text-text-primary p-0.5 rounded"
-                title="Limpiar búsqueda"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+  const renderCard = (m: any, isCompleted: boolean) => {
+    const progress = matrixProgress(m);
+    const open = () => setActiveMatrix({ id: m.id, name: m.name, artistId: m.artistId, artistName: m.artistName });
+    const nextDue = isCompleted ? undefined : openCells(m).map(c => c.dueDate?.slice(0, 10)).filter((d): d is string => !!d).sort()[0];
+    const overdue = !!nextDue && nextDue < format(new Date(), 'yyyy-MM-dd');
+    return (
+      <div
+        key={m.id}
+        data-context="ignore"
+        onContextMenu={(e) => handleMatrixContextMenu(e, m, isCompleted)}
+        className="relative rounded-2xl border border-border bg-surface-elevated hover:border-accent/50 transition-colors"
+      >
+        <button type="button" onClick={open} className="w-full text-left p-4 pr-12 rounded-2xl">
+          <h3 className="font-bold text-text-primary truncate">{m.name}</h3>
+          <p className="text-xs text-text-secondary mt-0.5 truncate">{m.artistName}</p>
+          <div className="mt-4 h-1.5 rounded-full bg-border/60 overflow-hidden">
+            <div className={`h-full rounded-full ${isCompleted ? 'bg-success' : 'bg-accent'}`} style={{ width: `${isCompleted ? 100 : progress.percent}%` }} />
           </div>
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-text-secondary">
+            <span>{progress.total ? `${progress.done} de ${progress.total} fases` : 'Sin fases todavía'} · {progress.songs} {progress.songs === 1 ? 'fila' : 'filas'}</span>
+            {isCompleted ? <span className="font-semibold text-success">Terminada</span>
+              : nextDue ? <span className={`font-semibold ${overdue ? 'text-error' : 'text-warning'}`}>{overdue ? 'Venció' : 'Vence'} el {format(parseISO(nextDue), 'd MMM', { locale: es })}</span>
+              : <span className="font-semibold tabular-nums">{progress.percent} %</span>}
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={(e) => handleMatrixMenuButtonClick(e, m, isCompleted)}
+          className="absolute top-3 right-3 w-9 h-9 inline-flex items-center justify-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface"
+          aria-label={`Opciones de ${m.name}`}
+        >
+          <MoreVertical className="w-4 h-4" />
+        </button>
+      </div>
+    );
+  };
 
-          <Button onClick={() => setIsModalOpen(true)} size="sm" className="shrink-0">
-            <Plus className="w-4 h-4 mr-1.5" /> Nueva
-          </Button>
-        </div>
+  return (
+    <div className="space-y-5 animate-fade-in pb-6">
+      <PageHeader
+        title="Matrices"
+        description={`${matrices.length} ${matrices.length === 1 ? 'activa' : 'activas'}${completedMatrices.length ? ` · ${completedMatrices.length} ${completedMatrices.length === 1 ? 'terminada' : 'terminadas'}` : ''}`}
+        actions={<Button onClick={() => setIsModalOpen(true)} className="gap-2"><Plus className="w-4 h-4" /> Nueva matriz</Button>}
+      />
+
+      <div className="relative">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-secondary pointer-events-none" />
+        <input
+          type="text"
+          placeholder="Buscar matriz o artista…"
+          value={searchTermQuery}
+          onChange={(e) => setSearchTermQuery(e.target.value)}
+          className="w-full h-11 md:h-10 bg-surface-elevated border border-border rounded-xl pl-9 pr-9 text-sm focus:outline-none focus:border-accent"
+        />
+        {searchTermQuery && (
+          <button type="button" onClick={() => setSearchTermQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-text-secondary" aria-label="Borrar búsqueda"><X className="w-4 h-4" /></button>
+        )}
       </div>
 
-      {matrices.length === 0 ? (
-        <div className="glass rounded-xl p-16 text-center text-text-secondary border border-dashed border-border">
-          <Table2 className="w-16 h-16 mx-auto mb-4 opacity-50 text-accent" />
-          <h3 className="text-lg font-semibold text-text-primary mb-1">No hay matrices de producción</h3>
-          <p className="max-w-md mx-auto mb-6">Crea una matriz para organizar las fases de composición, grabación, mezcla y masterización.</p>
-          <Button onClick={() => setIsModalOpen(true)}>
-            Crear la primera matriz
-          </Button>
+      {matricesError && matrices.length === 0 && completedMatrices.length === 0 ? (
+        <div className="py-12 text-center rounded-2xl border border-border bg-surface-elevated">
+          <p className="text-sm text-text-secondary mb-3">No se pudieron cargar las matrices.</p>
+          <Button variant="outline" size="sm" onClick={() => fetchMatrices(true)}>Reintentar</Button>
         </div>
       ) : filteredMatrices.length === 0 ? (
-        <div className="glass rounded-xl p-12 text-center text-text-secondary border border-border">
-          <p className="text-sm">No se encontraron matrices activas con la búsqueda "{searchTermQuery}".</p>
-          <Button variant="ghost" size="sm" onClick={() => setSearchTermQuery('')} className="mt-3 text-accent text-xs">
-            Limpiar búsqueda
-          </Button>
+        <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-border">
+          <Table2 className="w-8 h-8 mx-auto mb-3 text-text-secondary/50" />
+          <p className="font-medium text-text-primary">{query ? `Ninguna matriz activa coincide con «${searchTermQuery}»` : 'No hay matrices activas'}</p>
+          {!query && <p className="text-sm text-text-secondary mt-1">Crea una para organizar grabación, mezcla y máster canción a canción.</p>}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredMatrices.map((m: any) => (
-            <div 
-              key={m.id} 
-              data-context="ignore"
-              onClick={() => {
-                setActiveMatrix({
-                  id: m.id,
-                  name: m.name,
-                  artistId: m.artistId,
-                  artistName: m.artistName
-                });
-              }}
-              onContextMenu={(e) => handleMatrixContextMenu(e, m, false)}
-              className="relative overflow-hidden glass rounded-[20px] p-5 border border-border hover:border-accent/50 transition-all duration-300 group hover:-translate-y-1 hover:shadow-xl hover:shadow-accent/5 cursor-pointer"
-            >
-              <div className="absolute top-0 right-0 w-32 h-32 bg-accent/5 blur-3xl rounded-full -mr-16 -mt-16 pointer-events-none transition-transform duration-500 group-hover:scale-150" />
-              <div className="relative z-10">
-                <div className="flex justify-between items-start mb-2">
-                  <div className="flex items-center gap-3 min-w-0 pr-2">
-                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-accent/20 to-accent/5 border border-accent/10 flex items-center justify-center shrink-0 text-accent group-hover:scale-110 transition-transform duration-300 shadow-inner">
-                      <Table2 className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="font-bold text-lg text-text-primary truncate">{m.name}</h3>
-                      <div className="flex items-center gap-1.5 text-xs text-text-secondary mt-0.5">
-                        <User className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Artista: <span className="font-medium text-text-primary hover:text-accent cursor-pointer transition-colors" onClick={(e) => { e.stopPropagation(); router.push(`/artists/${m.artistId}`); }} title="Ir al perfil del artista">{m.artistName || 'Desconocido'}</span></span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <div className="flex items-center gap-1 bg-success/10 text-success border border-success/20 px-2 py-1 rounded-md text-[10px] font-bold tracking-wide uppercase shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-                      Activa
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => handleMatrixMenuButtonClick(e, m, false)}
-                      className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-elevated/90 border border-transparent hover:border-border transition-colors shadow-sm"
-                      title="Opciones de matriz"
-                    >
-                      <MoreVertical className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-                
-                <div className="flex justify-between items-end mt-4 relative z-10">
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    <span className="flex items-center gap-1 text-text-secondary bg-surface-elevated px-2 py-1 rounded-md border border-border">
-                      <FileText className="w-3 h-3" />
-                      {m.projectId ? 'Sincronizada' : 'Sincronizada'}
-                    </span>
-                    <span className="flex items-center gap-1 text-text-secondary bg-surface-elevated px-2 py-1 rounded-md border border-border">
-                      <Check className="w-3 h-3" />
-                      Trackeo Activo
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{filteredMatrices.map((m: any) => renderCard(m, false))}</div>
       )}
 
-      {/* Completed Matrices Section */}
-      {completedMatrices.length > 0 && (
-        <div className="mt-12">
-          <button 
-            onClick={() => setShowCompleted(!showCompleted)}
-            className="flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors mb-4 w-full"
-          >
-            <ChevronRight className={`w-5 h-5 transition-transform ${showCompleted ? 'rotate-90' : ''}`} />
-            <h2 className="text-xl font-bold">Matrices Completadas ({completedMatrices.length})</h2>
-            <div className="h-px bg-border flex-1 ml-4" />
+      {filteredCompleted.length > 0 && (
+        <section>
+          <button type="button" onClick={() => setShowCompleted(!showCompleted)} aria-expanded={showCompleted} className="flex items-center gap-2 text-sm font-semibold text-text-secondary hover:text-text-primary mb-3">
+            <ChevronRight className={`w-4 h-4 transition-transform ${showCompleted ? 'rotate-90' : ''}`} />
+            Terminadas ({filteredCompleted.length})
           </button>
-          
-          {showCompleted && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-in slide-in-from-top-4 duration-300">
-              {filteredCompleted.length === 0 ? (
-                <div className="col-span-full glass rounded-xl p-6 text-center text-text-secondary border border-border">
-                  <p className="text-xs">No se encontraron matrices completadas que coincidan con la búsqueda.</p>
-                </div>
-              ) : (
-                filteredCompleted.map((m: any) => (
-                  <div 
-                    key={m.id} 
-                    data-context="ignore"
-                    onClick={() => {
-                      setActiveMatrix({
-                        id: m.id,
-                        name: m.name,
-                        artistId: m.artistId,
-                        artistName: m.artistName
-                      });
-                    }}
-                    onContextMenu={(e) => handleMatrixContextMenu(e, m, true)}
-                    className="glass rounded-xl p-5 border border-border/50 hover:border-accent/30 transition-all group relative flex flex-col justify-between min-h-[180px] opacity-70 hover:opacity-100 bg-surface/50 cursor-pointer"
-                  >
-                    <div>
-                      <div className="flex justify-between items-start mb-2">
-                        <div className="flex items-center gap-2 min-w-0 pr-2">
-                          <Check className="w-5 h-5 text-success shrink-0" />
-                          <h4 className="font-bold text-base text-text-primary truncate line-through decoration-text-secondary/50">{m.name}</h4>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => handleMatrixMenuButtonClick(e, m, true)}
-                            className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-elevated/90 border border-transparent hover:border-border transition-colors shadow-sm"
-                            title="Opciones de matriz"
-                          >
-                            <MoreVertical className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                      
-                      <div className="flex items-center gap-1.5 text-xs text-text-secondary font-medium mb-4">
-                        <User className="w-3.5 h-3.5 text-accent-light" />
-                        <span>Artista:</span>
-                        <span className="text-text-primary hover:text-accent hover:underline transition-colors cursor-pointer" onClick={(e) => { e.stopPropagation(); router.push(`/artists/${m.artistId}`); }}>
-                          {m.artistName || 'Desconocido'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-4 text-[10px] text-text-secondary">
-                        <span className="text-success font-medium">Completada</span>
-                      </div>
-                      
-                      <Button 
-                        className="w-full text-xs h-8" 
-                        variant="outline" 
-                        onClick={() => setActiveMatrix({ id: m.id, name: m.name, artistId: m.artistId, artistName: m.artistName })}
-                      >
-                        Ver Matriz
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
+          {showCompleted && <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{filteredCompleted.map((m: any) => renderCard(m, true))}</div>}
+        </section>
       )}
 
       {/* Modal Nueva Matriz */}
@@ -638,13 +525,13 @@ function MatricesContent() {
           >
             <h2 className="text-xl font-bold text-text-primary mb-4 flex items-center gap-2">
               <Table2 className="w-5 h-5 text-accent" />
-              Crear Nueva Matriz
+              Nueva matriz
             </h2>
             
             <form onSubmit={handleCreateMatrix} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-text-secondary uppercase tracking-wider mb-1.5">
-                  Nombre de la Matriz
+                  Nombre
                 </label>
                 <input 
                   type="text" 
@@ -658,7 +545,7 @@ function MatricesContent() {
               
               <div>
                 <label className="block text-xs font-semibold text-text-secondary uppercase tracking-wider mb-1.5">
-                  Asignar a Artista
+                  Artista
                 </label>
                 
                 {/* Custom Searchable Combobox */}
@@ -711,7 +598,7 @@ function MatricesContent() {
                                   className={`w-full flex items-center justify-between p-2 rounded-lg text-xs transition-colors text-left ${
                                     isSelected 
                                       ? 'bg-accent/10 text-accent-light font-medium' 
-                                      : 'text-text-primary hover:bg-surface hover:text-white'
+                                      : 'text-text-primary hover:bg-surface'
                                   }`}
                                 >
                                   <span className="flex items-center gap-2">
@@ -750,7 +637,7 @@ function MatricesContent() {
                   type="submit" 
                   disabled={isSubmitting || !newMatrixName.trim() || (!selectedArtistId && !searchTerm.trim())}
                 >
-                  {isSubmitting ? 'Creando...' : 'Crear Matriz'}
+                  {isSubmitting ? 'Creando...' : 'Crear matriz'}
                 </Button>
               </div>
             </form>

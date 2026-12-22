@@ -23,9 +23,9 @@ import { InstagramIcon } from '@/components/instagram/InstagramIcon';
 import { useAudio } from '@/lib/contexts/AudioContext';
 
 const mainNavItems = [
-  { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
+  { name: 'Inicio', href: '/dashboard', icon: LayoutDashboard },
   { name: 'Artistas', href: '/artists', icon: Users },
-  { name: 'Proyectos Personales', href: '/personal-projects', icon: Music },
+  { name: 'Proyectos personales', href: '/personal-projects', icon: Music },
   { name: 'Matrices', href: '/matrices', icon: Grid },
   { name: 'Calendario', href: '/calendar', icon: Calendar },
   { name: 'Instagram', href: '/instagram', icon: InstagramIcon },

@@ -4,6 +4,8 @@ import { getGoogleAccessToken } from '@/lib/googleTokenCache';
 import { boundedRange } from '@/lib/boundedRange';
 import { getDriveService } from '@/lib/drive';
 import { applyPrivacy, checkPublicFileAccess } from '@/lib/driveScope';
+import { hasStudioAccess } from '@/lib/routeAuth';
+import { isSystemFile } from '@/lib/constants';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,6 +43,11 @@ async function serveFile(request: NextRequest, fileId: string): Promise<NextResp
     });
 
     const meta = metaFetch.ok ? await metaFetch.json() : {};
+
+    // Los datos de la plataforma (teléfonos, pagos, copias…) solo con el estudio abierto
+    if (isSystemFile(meta.name, meta.mimeType) && !(await hasStudioAccess())) {
+      return new NextResponse('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+    }
 
     // For Google Docs/Sheets/Slides inline view, redirect to Google viewer
     if (inline && meta.mimeType?.startsWith('application/vnd.google-apps.') && meta.webViewLink) {

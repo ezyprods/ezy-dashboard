@@ -81,6 +81,9 @@ function advice(error: string): string {
       '2. Si sigue igual, pídele a Claude que revise el programa (scripts/home-downloader.mjs, registro en scripts/home-downloader.log).',
     ].join('\n');
   }
+  if (/pide verificación/i.test(error)) {
+    return 'El PC funciona, pero YouTube ha pedido verificación en el vídeo de prueba. Suele pasarse solo; si mañana sigue igual, pídele a Claude que lo revise.';
+  }
   return 'Pídele a Claude que lo revise con este error.';
 }
 

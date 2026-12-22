@@ -131,7 +131,7 @@ export function NewEventModal({ isOpen, onClose, onCreated, initialDate, editEve
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={editEvent ? "Editar Evento" : "Nuevo Evento"}
+      title={editEvent ? "Editar evento" : "Nuevo evento"}
       description={editEvent ? "Edita los detalles de tu evento de Google Calendar." : "Crea un evento directamente en tu Google Calendar."}
     >
       {/* Inline toast */}

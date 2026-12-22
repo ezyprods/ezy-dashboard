@@ -461,7 +461,7 @@ export default function ReleaseEditorPage() {
       if (!release?.tracks) return nextShuffle;
 
       if (nextShuffle) {
-        let indices = Array.from({ length: release.tracks.length }, (_, i) => i).filter(i => i !== currentTrackIndex);
+        const indices = Array.from({ length: release.tracks.length }, (_, i) => i).filter(i => i !== currentTrackIndex);
         for (let i = indices.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [indices[i], indices[j]] = [indices[j], indices[i]];
@@ -536,7 +536,7 @@ export default function ReleaseEditorPage() {
       setCurrentTrackIndex(index);
       setIsPlaying(true);
       if (isShuffle) {
-        let remaining = shuffledIndices.filter(i => i !== index);
+        const remaining = shuffledIndices.filter(i => i !== index);
         setShuffledIndices([index, ...remaining]);
       }
     }

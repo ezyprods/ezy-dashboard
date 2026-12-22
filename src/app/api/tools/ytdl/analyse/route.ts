@@ -55,8 +55,8 @@ const fetchUrl = (url: string, headers = {}): Promise<string> => {
 };
 
 function cleanTitle(metadata: any) {
-  let title = metadata.title || 'Untitled';
-  let artist = metadata.uploader || metadata.author || '';
+  const title = metadata.title || 'Untitled';
+  const artist = metadata.uploader || metadata.author || '';
 
   if (metadata.artist && metadata.track) {
       return `${metadata.artist} - ${metadata.track}`;
@@ -96,7 +96,7 @@ function cleanTitle(metadata: any) {
   }
 
   if (clean.includes('-')) {
-      let parts = clean.split('-').map((p: string) => p.trim());
+      const parts = clean.split('-').map((p: string) => p.trim());
       clean = parts.filter((p: string) => p.length > 0).join(' - ');
   } else if (artist && !clean.toLowerCase().includes(artist.toLowerCase()) && !artist.toLowerCase().includes('topic')) {
       clean = `${artist} - ${clean}`;

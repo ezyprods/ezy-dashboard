@@ -3,8 +3,9 @@ export const revalidate = 0;
 export const fetchCache = 'force-no-store';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { findAndReadJsonFile, getDriveService, listFolders, saveJsonFile } from '@/lib/drive';
+import { findAndReadJsonFile, getDriveService, saveJsonFile } from '@/lib/drive';
 import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
+import { findJsonFiles, listAllFolders, mapLimit, readJsonRef, type JsonRef } from '@/lib/studioIndex';
 import { getPortalBeatSends } from '@/lib/beatLibrary';
 import {
   PORTAL_SESSION_MAX_AGE_SECONDS,
@@ -70,6 +71,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!(await isArtistFolder(id))) return portalNotFound();
     const drive = getDriveService();
 
+    // Índices compartidos: se piden a la vez que las fichas para no encadenar esperas
+    const noRefs = () => new Map<string, JsonRef>();
+    const indexes = Promise.all([
+      listAllFolders(),
+      findJsonFiles('project_config.json').catch(noRefs),
+      findJsonFiles('tasks.json').catch(noRefs),
+      findJsonFiles('release_config.json').catch(noRefs),
+    ]);
+    indexes.catch(() => {}); // si falla, el error sale al usarlo
+
     const [storedArtistConfig, storedPortalConfig, matricesData, feedbackData, allPayments, beatSends] = await Promise.all([
       findAndReadJsonFile<any>('artist_config.json', id),
       findAndReadJsonFile<any>('portal_config.json', id).catch(() => null),
@@ -99,12 +110,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const hiddenProjectIds = new Set<string>(Array.isArray(portalConfig.hiddenProjectIds) ? portalConfig.hiddenProjectIds : []);
 
     // ── 1. Breadth-first traversal of the artist folder, one level at a time in parallel ──
-    const listChildren = async (folderId: string) => {
+    const listChildren = async (...folderIds: string[]) => {
       const all: any[] = [];
       let pageToken: string | undefined;
       do {
         const res: any = await drive.files.list({
-          q: `'${folderId}' in parents and trashed=false`,
+          q: `(${folderIds.map(f => `'${f}' in parents`).join(' or ')}) and trashed=false`,
           fields: FIELDS,
           includeItemsFromAllDrives: true,
           supportsAllDrives: true,
@@ -117,6 +128,26 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return all;
     };
 
+    // Con el árbol de carpetas ya conocido, el contenido se pide en grupos en vez de carpeta a carpeta
+    const [folders, projectRefs, taskRefs, releaseRefs] = await indexes;
+    const childFolders = new Map<string, string[]>();
+    for (const f of folders.values()) {
+      if (f.parent) childFolders.set(f.parent, [...(childFolders.get(f.parent) || []), f.id]);
+    }
+    const known = [id];
+    for (let i = 0; i < known.length && known.length < 5000; i++) {
+      for (const child of childFolders.get(known[i]) || []) {
+        const name = folders.get(child)!.name;
+        if (known[i] === id && (HIDDEN_CONTENT_FOLDERS.has(name.toLowerCase()) || name.startsWith('00_') || name.startsWith('.'))) continue;
+        if (!hiddenProjectIds.has(child)) known.push(child);
+      }
+    }
+    const contents = new Map<string, any[]>(known.map(folderId => [folderId, []]));
+    const groups = Array.from({ length: Math.ceil(known.length / 25) }, (_, i) => known.slice(i * 25, i * 25 + 25));
+    for (const items of await mapLimit(groups, 8, group => listChildren(...group))) {
+      for (const item of items) for (const parent of item.parents || []) contents.get(parent)?.push(item);
+    }
+
     type FolderInfo = { id: string; name: string; path: string; projectId: string | null };
     const folderInfo = new Map<string, FolderInfo>([[id, { id, name: artistConfig.name, path: '', projectId: null }]]);
     const rootSubfolders: any[] = [];
@@ -125,7 +156,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
     let level = [id];
     for (let depth = 0; level.length > 0 && depth < 12; depth++) {
-      const results = await Promise.all(level.map(async folderId => ({ folderId, items: await listChildren(folderId) })));
+      const results = await Promise.all(level.map(async folderId => ({ folderId, items: contents.get(folderId) ?? await listChildren(folderId) })));
       const next: string[] = [];
       for (const { folderId, items } of results) {
         const parent = folderInfo.get(folderId)!;
@@ -175,10 +206,14 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const matrices: any[] = Array.isArray(matricesData?.matrices) ? matricesData.matrices : [];
     const projectFolders = rootSubfolders.filter(f => !SYSTEM_FOLDERS.has((f.name || '').toLowerCase()) && !/^bounces?$/i.test(f.name || '') && !hiddenProjectIds.has(f.id));
 
+    const readRef = async (refs: Map<string, JsonRef>, folderId: string): Promise<any> => {
+      const ref = refs.get(folderId);
+      return ref ? readJsonRef<any>(ref) : null;
+    };
     const projectsData = await Promise.all(projectFolders.map(async folder => {
       const [projectConfig, tasksData] = await Promise.all([
-        findAndReadJsonFile<any>('project_config.json', folder.id).catch(() => null),
-        findAndReadJsonFile<any>('tasks.json', folder.id).catch(() => null),
+        readRef(projectRefs, folder.id),
+        readRef(taskRefs, folder.id),
       ]);
       const flatTasks: any[] = [];
       if (Array.isArray(tasksData?.groups)) {
@@ -297,19 +332,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     // ── 5. Public releases ──
     let releases: any[] = [];
     try {
-      const releasesRes = await drive.files.list({
-        q: `mimeType='${FOLDER_MIME}' and name='Releases' and '${id}' in parents and trashed=false`,
-        fields: 'files(id)',
-        includeItemsFromAllDrives: true,
-        supportsAllDrives: true,
-      });
-      const releasesFolderId = releasesRes.data.files?.[0]?.id;
+      const releasesFolderId = (childFolders.get(id) || []).find(f => folders.get(f)!.name.toLowerCase() === 'releases');
       if (releasesFolderId) {
-        const releaseFolders = await listFolders(releasesFolderId);
-        const data = await Promise.all(releaseFolders.map(async rf => {
-          const config = await findAndReadJsonFile<any>('release_config.json', rf.id!).catch(() => null);
+        const data = await Promise.all((childFolders.get(releasesFolderId) || []).map(async rfId => {
+          const config = await readRef(releaseRefs, rfId);
           if (!config || !config.isPublic) return null;
-          return { id: rf.id, title: config.title, coverArtId: config.coverArtId, tracks: config.tracks || [], isPublic: config.isPublic, createdAt: config.createdAt };
+          return { id: rfId, title: config.title, coverArtId: config.coverArtId, tracks: config.tracks || [], isPublic: config.isPublic, createdAt: config.createdAt };
         }));
         releases = data.filter(Boolean);
       }

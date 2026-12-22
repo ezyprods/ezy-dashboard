@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { Loader2, Table2, ChevronRight, User } from 'lucide-react';
+import { useRef } from 'react';
+import { Loader2, Table2, User } from 'lucide-react';
 import Link from 'next/link';
-import { cn } from '@/lib/utils';
+import { matrixProgress } from '@/lib/matrixStats';
 import { useSmoothScroll } from '@/hooks/useSmoothScroll';
 
 export function GlobalMatricesWidget({ matrices, isLoading }: { matrices: any[], isLoading: boolean }) {
@@ -17,7 +17,7 @@ export function GlobalMatricesWidget({ matrices, isLoading }: { matrices: any[],
           <div className="p-1.5 rounded-lg bg-accent/10">
             <Table2 className="w-4 h-4 text-accent" />
           </div>
-          <h3 className="font-bold text-sm text-text-primary">Matrices Activas</h3>
+          <h3 className="font-bold text-sm text-text-primary">Matrices activas</h3>
         </div>
         <div className="flex-1 flex flex-col items-center justify-center">
           <Loader2 className="w-5 h-5 animate-spin text-accent" />
@@ -36,7 +36,7 @@ export function GlobalMatricesWidget({ matrices, isLoading }: { matrices: any[],
             <div className="p-1.5 rounded-lg bg-accent/10 text-accent shadow-inner">
               <Table2 className="w-4 h-4" />
             </div>
-            <h3 className="font-bold text-sm text-text-primary tracking-tight">Matrices Activas</h3>
+            <h3 className="font-bold text-sm text-text-primary tracking-tight">Matrices activas</h3>
           </div>
           <span className="text-[10px] bg-accent/10 text-accent px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">
             {matrices.length}
@@ -63,7 +63,7 @@ export function GlobalMatricesWidget({ matrices, isLoading }: { matrices: any[],
                     <span className="truncate">{m.artistName}</span>
                   </div>
                 </div>
-                <ChevronRight className="w-3.5 h-3.5 text-text-secondary opacity-0 group-hover:opacity-100 transition-opacity ml-2 shrink-0" />
+                <span className="ml-2 shrink-0 text-[11px] font-semibold tabular-nums text-text-secondary">{matrixProgress(m).percent} %</span>
               </Link>
             ))
           )}

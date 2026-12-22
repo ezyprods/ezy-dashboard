@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const fileId = searchParams.get('fileId');
-    let folderId = searchParams.get('folderId');
+    const folderId = searchParams.get('folderId');
 
     if (!fileId && !folderId) {
       return NextResponse.json({ error: 'Missing fileId or folderId' }, { status: 400 });

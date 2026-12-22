@@ -31,6 +31,10 @@ async function serveChunk(fileId: string, chunk: string, accessToken: string) {
     { headers: { Authorization: `Bearer ${accessToken}`, Range: range } }
   );
 
+  if (gDriveRes.headers.get('content-type')?.includes('json') && gDriveRes.ok) {
+    gDriveRes.body?.cancel().catch(() => {});
+    return new NextResponse('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  }
   if (!gDriveRes.ok) {
     gDriveRes.body?.cancel().catch(() => {});
     return new NextResponse(`Google Drive API error: ${gDriveRes.statusText}`, {
@@ -145,6 +149,11 @@ async function serveAudio(request: NextRequest, fileId: string): Promise<NextRes
     }
 
     const contentType = gDriveRes.headers.get('content-type') || 'audio/mpeg';
+    // Los datos internos de la plataforma no salen por esta ruta pública
+    if (contentType.includes('json')) {
+      gDriveRes.body?.cancel().catch(() => {});
+      return new NextResponse('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+    }
     if (contentType.startsWith('image/')) {
       gDriveRes.body?.cancel().catch(() => {});
       const imgUrl = `https://drive.google.com/thumbnail?id=${fileId}&sz=w800`;

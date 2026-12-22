@@ -43,7 +43,7 @@ export function formatMusicalKey(keyStr: string | null | undefined): string | nu
   // If it's already formatted, return as is
   if (keyStr.includes('|')) return keyStr;
 
-  let base = keyStr.trim();
+  const base = keyStr.trim();
   let isMinor = false;
   
   if (base.toLowerCase().includes('menor') || base.toLowerCase().includes('minor') || base.endsWith('m') || base.endsWith('min')) {

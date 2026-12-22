@@ -36,7 +36,7 @@ export default function ProjectPreviewPage() {
       setData(json);
       
       // Extract all audio files from all folders
-      let audios: any[] = [];
+      const audios: any[] = [];
       if (json.folders) {
         json.folders.forEach((folder: any) => {
           if (folder.files) {

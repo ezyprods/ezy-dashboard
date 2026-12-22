@@ -78,7 +78,7 @@ async function processDownload(taskId: string, options: AudioProcessOptions) {
 
   try {
     const downloadsDir = os.tmpdir();
-    let videoIdsToTry: string[] = [];
+    const videoIdsToTry: string[] = [];
 
     const existingVideoId = getYouTubeVideoId(task.url);
     if (existingVideoId) {

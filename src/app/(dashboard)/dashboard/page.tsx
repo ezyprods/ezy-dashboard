@@ -41,7 +41,7 @@ export default function DashboardPage() {
       <div className="shrink-0 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
           <div className="min-w-0">
-            <h1 className="text-xl md:text-2xl font-black text-text-primary tracking-tight leading-none">
+            <h1 className="text-2xl md:text-3xl font-black text-text-primary tracking-tight leading-none">
               Inicio
             </h1>
             <AlertsMenu alerts={pulseData.alerts} loading={pulseLoading} />

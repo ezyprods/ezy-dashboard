@@ -838,9 +838,6 @@ export function MusicDownloader() {
       case 'completed': return `Guardado en ${savedTo[task.id] || 'Descargas'} (${fmt})`;
       case 'error': {
         const err = task.error || 'Error en la descarga';
-        if (err.includes('Sign in to confirm') || err.includes('bot')) {
-          return 'Error temporal del servidor. Reintenta en unos segundos.';
-        }
         if (err.includes('Hacer pública') || err.includes('Añadir a mi perfil') || err.includes('Asegúrate de que sea pública')) {
           return err;
         }

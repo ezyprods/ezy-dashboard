@@ -269,7 +269,7 @@ export default function CalendarPage() {
 
     showMenu(e.clientX, e.clientY, [
       {
-        label: 'Nuevo Evento',
+        label: 'Nuevo evento',
         icon: 'Plus',
         action: () => {
           setInitialDate(format(d.date, 'yyyy-MM-dd'));
@@ -410,15 +410,12 @@ export default function CalendarPage() {
   const selectedDateEvents = selectedDate ? getEventsForDate(selectedDate) : [];
 
   return (
-    <div className="space-y-6 animate-fade-in pb-20 max-w-[1600px] mx-auto select-none">
+    <div className="space-y-6 animate-fade-in pb-6 select-none">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-text-primary flex items-center gap-3">
-            <CalendarIcon className="w-8 h-8 text-accent" />
-            Calendario
-          </h1>
-          <p className="text-text-secondary mt-1">Agenda interactiva sincronizada con Google Calendar.</p>
+          <h1 className="text-2xl md:text-3xl font-black text-text-primary tracking-tight">Calendario</h1>
+          <p className="text-sm text-text-secondary mt-1">Conectado con Google Calendar</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {/* View mode toggle */}
@@ -441,7 +438,7 @@ export default function CalendarPage() {
             </button>
           </div>
           <Button onClick={() => { setEditEvent(null); setInitialDate(undefined); setShowNewEvent(true); }} className="gap-2">
-            <Plus className="w-4 h-4" /> <span className="hidden sm:inline">Nuevo Evento</span><span className="sm:hidden">Nuevo</span>
+            <Plus className="w-4 h-4" /> <span className="hidden sm:inline">Nuevo evento</span><span className="sm:hidden">Nuevo</span>
           </Button>
           <a href="https://calendar.google.com" target="_blank" rel="noreferrer" className="hidden md:block">
             <Button variant="outline" className="gap-2">
@@ -528,7 +525,7 @@ export default function CalendarPage() {
                     className="mt-4"
                     onClick={() => { setEditEvent(null); setInitialDate(undefined); setShowNewEvent(true); }}
                   >
-                    <Plus className="w-4 h-4 mr-2" /> Nuevo Evento
+                    <Plus className="w-4 h-4 mr-2" /> Nuevo evento
                   </Button>
                 </div>
               );
@@ -772,7 +769,7 @@ export default function CalendarPage() {
                           setShowNewEvent(true);
                         }}
                         className="absolute right-0 top-0 opacity-0 group-hover:opacity-100 transition-opacity bg-accent/20 hover:bg-accent text-accent hover:text-white p-1 rounded-md z-20 cursor-pointer"
-                        title="Nuevo Evento"
+                        title="Nuevo evento"
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>
@@ -902,10 +899,10 @@ export default function CalendarPage() {
           
           <div className="bg-surface-elevated rounded-2xl border border-border p-5">
             <h3 className="font-bold text-sm mb-3 flex items-center gap-2">
-              <Link2 className="w-4 h-4 text-accent" /> Magia EZY
+              <Link2 className="w-4 h-4 text-accent" /> Atajo
             </h3>
-            <p className="text-xs text-text-secondary leading-relaxed animate-pulse">
-              Click derecho en días u/o eventos para ver más opciones rápidas y gestionar de forma nativa.
+            <p className="text-xs text-text-secondary leading-relaxed">
+              Haz clic derecho en un día o en un evento para ver las opciones rápidas.
             </p>
           </div>
         </div>

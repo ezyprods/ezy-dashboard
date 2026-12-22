@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  turbopack: {
+    ignoreIssue: [
+      // ffmpeg.wasm tiene una rama para cargar un worker propio (classWorkerURL) que aquí no se
+      // usa nunca; Turbopack no puede resolverla y pararía la compilación.
+      { path: '**/node_modules/@ffmpeg/ffmpeg/dist/esm/classes.js' },
+    ],
+  },
   serverExternalPackages: [
     'ffmpeg-static',
     'music-tempo',
