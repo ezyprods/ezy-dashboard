@@ -86,7 +86,7 @@ export function QuickMP3Downloader() {
       <div className="flex-1 min-w-0 relative z-10 flex flex-col justify-center h-full">
         <input 
           type="text" 
-          placeholder="Pegar link (YouTube, Spotify, SoundCloud)..."
+          placeholder="Pegar enlace de una canción..."
           value={url}
           onChange={e => setUrl(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && status === 'idle' && handleDownload()}

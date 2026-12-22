@@ -79,7 +79,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   // Listen for system changes if set to system
   useEffect(() => {
-    if (theme !== 'system') return;
+    if (theme !== 'system' || isPortal) return;
 
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => {
@@ -94,7 +94,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
-  }, [theme]);
+  }, [theme, isPortal]);
 
   return (
     <ThemeContext.Provider value={{ theme, setTheme, resolvedTheme }}>

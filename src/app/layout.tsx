@@ -57,7 +57,9 @@ export default function RootLayout({
                 try {
                   var t = localStorage.getItem('ezy_theme');
                   var isSystemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                  if (t === 'light' || (t === 'system' && !isSystemDark)) {
+                  // El portal del artista siempre va en claro (igual que ThemeContext)
+                  var isPortal = location.pathname.indexOf('/portal') === 0;
+                  if (isPortal || t === 'light' || ((t === 'system' || !t) && !isSystemDark)) {
                     document.documentElement.classList.remove('dark');
                     document.documentElement.classList.add('light');
                   }
