@@ -23,13 +23,14 @@ export default function DashboardPage() {
     artists, 
     activeArtists,
     matrices, 
+    artistsLoading,
     matricesLoading: isMatricesLoading 
   } = useAppData();
 
   const counters = [
-    { label: 'Artistas', value: activeArtists.length },
-    { label: 'Proyectos', value: activeArtists.reduce((sum, a) => sum + (a.projectCount || 0), 0) },
-    { label: 'Matrices', value: matrices.length },
+    { label: 'Artistas', value: artistsLoading && !activeArtists.length ? '–' : activeArtists.length },
+    { label: 'Proyectos', value: artistsLoading && !activeArtists.length ? '–' : activeArtists.reduce((sum, a) => sum + (a.projectCount || 0), 0) },
+    { label: 'Matrices', value: isMatricesLoading && !matrices.length ? '–' : matrices.length },
   ];
 
   return (
