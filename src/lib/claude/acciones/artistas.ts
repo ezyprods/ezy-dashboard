@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { defaultArtistConfig, defaultProjectConfig } from '@/lib/defaults';
 import type { ArtistConfig, EzyConfig, Project, ServiceType, WorkSession } from '@/types';
-import { ESTADOS_PROYECTO, fechaES, isoAMadrid, madridAIso, norm, SERVICIOS, TIPOS_PROYECTO } from '../lenguaje';
+import { ESTADOS_PROYECTO, fechaES, isoAMadrid, madridAIso, norm, SERVICIOS, TIPOS_PROYECTO, cuantos } from '../lenguaje';
 import { elegir, falla, type Pasada } from '../pasada';
 import { corto, enumerar, lista, poner, txt, type Hacer } from './tipos';
 
@@ -153,7 +153,7 @@ const guardarCampana: Hacer = async (p, a) => {
   if (a.tipo) c.type = a.tipo as 'album' | 'singles';
   poner(c, 'description', a.descripcion);
   if (a.proyectos) c.driveFolderIds = lista(a.proyectos).map(x => p.proyecto(x, artista.id).proyecto.id);
-  return `Campaña ${nueva ? 'nueva' : ''} «${c.name}» de ${artista.name}: ${c.driveFolderIds.length} proyectos`.replace('  ', ' ');
+  return `Campaña ${nueva ? 'nueva' : ''} «${c.name}» de ${artista.name}: ${cuantos(c.driveFolderIds.length, 'proyecto')}`.replace('  ', ' ');
 };
 const eliminarCampana: Hacer = async (p, a) => {
   const artista = p.artista(a.artista);

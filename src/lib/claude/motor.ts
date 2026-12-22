@@ -25,7 +25,7 @@ export type Respuesta =
   | { estado: 'error'; error: string }
   | { estado: 'ensayo'; bloque: Bloque; lineas: string[]; avisos: string[]; sensibles: string[]; sinDeshacer: string[]; codigo: string }
   | { estado: 'confirmar'; bloque: Bloque; lineas: string[]; avisos: string[]; sensibles: string[]; sinDeshacer: string[]; codigo: string }
-  | { estado: 'hecho'; id: string; lineas: string[]; avisos: string[]; repetido?: string };
+  | { estado: 'hecho'; id: string; lineas: string[]; avisos: string[]; repetido?: string; parcial?: boolean };
 
 /** Un bloque cada vez dentro de esta función: dos a la vez podrían pisarse el mismo archivo. */
 let cola: Promise<unknown> = Promise.resolve();
@@ -36,8 +36,8 @@ const enCola = <T>(fn: () => Promise<T>): Promise<T> => {
 };
 
 const huellaDe = (b: Bloque) => createHash('sha256').update(JSON.stringify(b.acciones)).digest('hex').slice(0, 24);
-/** Un corte de la función deja el registro «en curso»; pasado esto ya no puede seguir vivo. */
-const CORTE_MS = 90_000;
+/** Un corte de la función deja el registro «en curso»; pasado esto (más que su maxDuration) ya no puede seguir viva. */
+const CORTE_MS = 130_000;
 
 async function ensayar(b: Bloque, e: Entorno): Promise<{ p: Pasada; error?: string }> {
   const p = await Pasada.abrir(e.acceso, b.id);
@@ -58,6 +58,9 @@ export async function aplicar(entrada: unknown, e: Entorno, op: { origen: Origen
   const { bloque } = leido;
   return enCola(async () => {
     const huella = huellaDe(bloque);
+    // El ensayo solo lee, así que va a la vez que la consulta del historial
+    const ensayo = ensayar(bloque, e);
+    ensayo.catch(() => {}); // si el bloque ya estaba hecho, no importa cómo acabe
     const previo = await e.historial.buscar(bloque.id);
     if (previo && previo.estado !== 'fallido') {
       if (previo.huella !== huella) return { estado: 'error', error: `El id «${bloque.id}» ya se usó para otra cosa («${previo.resumen}»). Pon un id nuevo.` };
@@ -67,7 +70,7 @@ export async function aplicar(entrada: unknown, e: Entorno, op: { origen: Origen
       return { estado: 'error', error: `Ese bloque se quedó a medias por un corte. Comprueba con ezy_ver qué llegó a hacerse y manda solo lo que falte, con un id nuevo. Iba a hacer:\n${previo.lineas.join('\n')}` };
     }
 
-    const { p, error } = await ensayar(bloque, e);
+    const { p, error } = await ensayo;
     if (error) return { estado: 'error', error: `No se ha tocado nada.\n${error}` };
     const { lineas, avisos } = p;
     const sensibles = [...new Set(bloque.acciones.flatMap(a => CATALOGO[a.accion].sensible ?? []))];
@@ -83,8 +86,17 @@ export async function aplicar(entrada: unknown, e: Entorno, op: { origen: Origen
       id: bloque.id, fecha: p.iso, origen: op.origen, estado: 'en_curso', resumen: bloque.resumen || lineas[0], huella, bloque, lineas, avisos, reversas: [],
     };
     if (!(await e.historial.abrir(registro))) return { estado: 'error', error: 'Ese bloque ha llegado dos veces a la vez y se está aplicando una: mira ezy_estado en unos segundos.' };
+    let parcial = false;
     try {
       const r = await ejecutar(p);
+      parcial = r.fallidos > 0;
+      // Si el bloque era solo para el PC y no ha hecho nada, no está hecho: se puede repetir
+      if (parcial && r.fallidos === p.efectos.length && !p.cambiados().length) {
+        registro.estado = 'fallido';
+        registro.error = r.avisos.join(' ');
+        await e.historial.guardar(registro).catch(() => {});
+        return { estado: 'error', error: `No se ha hecho. ${registro.error}` };
+      }
       registro.estado = 'hecho';
       registro.lineas = [...lineas, ...r.respuestas];
       registro.avisos = [...avisos, ...r.avisos];
@@ -101,7 +113,7 @@ export async function aplicar(entrada: unknown, e: Entorno, op: { origen: Origen
       console.error('[claude] no se pudo guardar el historial', err);
       registro.avisos.push('Está hecho, pero no se ha podido guardar en el historial: este bloque no se podrá deshacer solo.');
     }
-    return { estado: 'hecho', id: bloque.id, lineas: registro.lineas, avisos: registro.avisos };
+    return { estado: 'hecho', id: bloque.id, lineas: registro.lineas, avisos: registro.avisos, parcial };
   });
 }
 

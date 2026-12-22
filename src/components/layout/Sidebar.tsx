@@ -15,6 +15,7 @@ import {
   Grid, 
   Wrench, 
   Music,
+  Sparkles,
   ChevronLeft,
   X
 } from 'lucide-react';
@@ -33,6 +34,7 @@ const mainNavItems = [
 ];
 
 const secondaryNavItems = [
+  { name: 'Claude', href: '/claude', icon: Sparkles },
   { name: 'Herramientas', href: '/tools', icon: Wrench },
   { name: 'Comunicaciones', href: '/communications', icon: MessageSquare },
   { name: 'Configuración', href: '/settings', icon: Settings },

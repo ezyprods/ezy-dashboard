@@ -4,7 +4,7 @@ import { entorno } from '@/lib/claude/entorno';
 import { deshacer } from '@/lib/claude/motor';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function POST(request: Request) {
   const denied = await requireStudio();

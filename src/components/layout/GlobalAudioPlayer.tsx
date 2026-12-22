@@ -13,7 +13,7 @@ import { EqualizerButton } from '@/components/audio/EqualizerPanel';
 const SKIP_SECONDS = 10;
 
 // Routes rendered inside the dashboard layout, which has the mobile bottom tab bar
-const DASHBOARD_PREFIXES = ['/dashboard', '/artists', '/personal-projects', '/matrices', '/calendar', '/payments', '/tools', '/communications', '/settings', '/projects'];
+const DASHBOARD_PREFIXES = ['/dashboard', '/artists', '/personal-projects', '/matrices', '/calendar', '/payments', '/tools', '/communications', '/settings', '/projects', '/claude'];
 
 function formatTime(seconds: number): string {
   if (!seconds || isNaN(seconds) || !isFinite(seconds)) return '0:00';

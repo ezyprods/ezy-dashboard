@@ -33,6 +33,15 @@ describe('todo o nada', () => {
     t.a.fallaEn = 0;
     expect((await hecho(b)).lineas).toHaveLength(3);
   });
+  it('con varias escrituras a la vez, un fallo espera a las demás y no deja nada suelto', async () => {
+    const antes = t.a.estado();
+    const guardar = t.a.guardarJson.bind(t.a);
+    t.a.guardarJson = async (...x) => { await new Promise(r => setTimeout(r, x[0] === 'sao' ? 20 : 1)); if (x[0] === 'raul' && x[1] === 'artist_config.json' && !t.a.json.has('roto')) { t.a.json.set('roto', 1); throw new Error('no'); } return guardar(...x); };
+    expect(error(await va(bloque(...['SAO', 'Raúl Bagán', 'Problem'].map(artista => ({ accion: 'artista.editar', artista, notas: 'nueva' })))))).toMatch(/como antes/);
+    t.a.json.delete('roto');
+    const ahora = new Map(JSON.parse(t.a.estado())[1] as [string, unknown][]);
+    for (const [k, v] of JSON.parse(antes)[1] as [string, unknown][]) expect(ahora.get(k)).toEqual(v);
+  });
   it('repetir un bloque ya hecho no lo duplica; el mismo id con otra cosa se rechaza', async () => {
     const b = bloque({ accion: 'evento.crear', titulo: 'Ensayo', fecha: '2026-12-28' });
     await hecho(b);
@@ -266,6 +275,12 @@ describe('Instagram y vídeos', () => {
     t.a.foto!.latido = 0;
     expect((await hecho(bloque({ accion: 'video.cambios', video: 'NOCHE', cambios: ['Más corto'] }))).lineas.at(-1)).toMatch(/cuando el PC de casa esté encendido/);
     t.a.foto!.latido = t.a.reloj.getTime(); t.a.pc = () => ({ ok: false, texto: 'no encuentro la carpeta' });
-    expect((await hecho(bloque({ accion: 'video.nota', video: 'NOCHE', texto: 'hola' }))).avisos[0]).toMatch(/no encuentro la carpeta/);
+    const nota = { accion: 'video.nota', video: 'NOCHE', texto: 'hola' };
+    const solo = bloque(nota);
+    expect(error(await va(solo))).toMatch(/No se ha hecho.*no encuentro la carpeta/);
+    const mixto = await hecho(bloque(nota, { accion: 'evento.crear', titulo: 'x', fecha: '2026-12-30' }));
+    expect(mixto.parcial).toBe(true); expect(mixto.avisos[0]).toMatch(/no encuentro la carpeta/);
+    t.a.pc = () => ({ ok: true, texto: 'Apuntado' });
+    expect((await hecho(solo)).lineas.at(-1)).toBe('PC: Apuntado');
   });
 });

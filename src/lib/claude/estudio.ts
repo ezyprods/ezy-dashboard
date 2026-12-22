@@ -103,7 +103,11 @@ const trabajos = new Map<string, string>();
 
 export async function encolarTrabajo(t: Trabajo): Promise<void> {
   const carpeta = await systemFolder(CARPETA, true);
-  const { data } = await getDriveService().files.create({
+  const drive = getDriveService();
+  // Al repetir un bloque que falló, el encargo fallido se retira: si no, se podría leer su respuesta vieja
+  const viejos = (await drive.files.list({ q: `'${carpeta}' in parents and name='trabajo-${t.id}.json' and trashed=false`, fields: 'files(id)', ...LIST })).data.files || [];
+  await Promise.all(viejos.map(f => drive.files.update({ fileId: f.id!, requestBody: { trashed: true }, supportsAllDrives: true })));
+  const { data } = await drive.files.create({
     requestBody: { name: `trabajo-${t.id}.json`, parents: [carpeta!], mimeType: 'application/json', properties: { state: 'pending' } },
     media: { mimeType: 'application/json', body: JSON.stringify(t) },
     fields: 'id', supportsAllDrives: true,
@@ -120,7 +124,7 @@ async function buscarTrabajo(id: string): Promise<{ id: string; estado?: string 
   }
   const carpeta = await systemFolder(CARPETA, false);
   if (!carpeta) return null;
-  const f = (await drive.files.list({ q: `'${carpeta}' in parents and name='trabajo-${id}.json' and trashed=false`, fields: 'files(id, properties)', pageSize: 1, ...LIST })).data.files?.[0];
+  const f = (await drive.files.list({ q: `'${carpeta}' in parents and name='trabajo-${id}.json' and trashed=false`, fields: 'files(id, properties)', orderBy: 'createdTime desc', pageSize: 1, ...LIST })).data.files?.[0];
   return f?.id ? { id: f.id, estado: f.properties?.state } : null;
 }
 
@@ -153,7 +157,9 @@ export async function trabajosAbiertos(): Promise<{ pedido: string; estado: stri
     q: `'${carpeta}' in parents and name contains 'trabajo-' and trashed=false and (properties has { key='state' and value='pending' } or properties has { key='state' and value='error' } or properties has { key='state' and value='running' })`,
     fields: 'files(id, createdTime, properties)', orderBy: 'createdTime desc', pageSize: 20, ...LIST,
   });
-  return Promise.all((data.files || []).map(async f => {
+  // Los fallos se cuentan dos días; lo pendiente, hasta que se haga
+  const vivos = (data.files || []).filter(f => f.properties?.state !== 'error' || Date.now() - Date.parse(f.createdTime || '') < 2 * 86_400_000);
+  return Promise.all(vivos.map(async f => {
     const t = await readJsonFile<{ pedido: string; respuesta?: string }>(f.id!);
     return { pedido: t.pedido, estado: f.properties?.state || '', creado: f.createdTime || '', respuesta: t.respuesta };
   }));

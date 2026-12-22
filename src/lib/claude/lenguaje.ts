@@ -327,3 +327,6 @@ export function guiaLenguaje(grupo?: string): string {
     ...nombres.map(describirAccion),
   ].join('\n');
 }
+
+/** «1 beat», «3 beats», «1 canción», «2 canciones» */
+export const cuantos = (n: number, uno: string, varios = `${uno}s`) => `${n} ${n === 1 ? uno : varios}`;

@@ -3,6 +3,7 @@ import { aplicarCambios, diferencias, invertir, iguales, textoRuta, type Cambio 
 import { esProvisional, normalizarDoc, type Doc, type Pasada } from './pasada';
 import type { IgPost } from '@/types/instagram';
 import { pcEncendido } from './estudio';
+import { mapLimit } from '@/lib/studioIndex';
 
 /** Escribe lo ensayado por una `Pasada` y apunta cómo volver atrás. */
 
@@ -34,7 +35,15 @@ async function sincronizarCalendario(acceso: Acceso, antes: unknown, ahora: unkn
   for (const v of viejas.values()) if (conFechas(v)) await acceso.sincronizarMatriz(v.name || 'Matriz', { rows: [], columns: [] }, v.productionGrid);
 }
 
-export interface Resultado { reversas: Reversa[]; respuestas: string[]; avisos: string[] }
+/** Hasta cinco a la vez. Si una falla, espera a las que están en marcha: nada se escribe después de volver atrás. */
+async function todos<T>(cosas: T[], fn: (x: T) => Promise<void>) {
+  const errores: unknown[] = [];
+  await mapLimit(cosas, 5, async x => { if (errores.length) return; try { await fn(x); } catch (err) { errores.push(err); } });
+  if (errores.length) throw errores[0];
+}
+
+/** `fallidos` = trabajos que el PC de casa ha contestado que no puede hacer. */
+export interface Resultado { reversas: Reversa[]; respuestas: string[]; avisos: string[]; fallidos: number }
 /** Falló al escribir. `reversas` = lo que no se pudo volver atrás (vacío = todo quedó como estaba). */
 export class ErrorEscritura extends Error {
   constructor(message: string, readonly sinRevertir: string[]) { super(message); }
@@ -61,14 +70,12 @@ export async function ejecutar(p: Pasada, esperaPcMs = 14_000): Promise<Resultad
       reales.set(e.tmp, id);
       reversas.push({ t: 'carpeta', id, nombre: e.nombre });
     }
-    for (const e of p.efectos) {
-      if (e.t !== 'archivo') continue;
-      const { id, nombre } = e;
+    await todos(p.efectos.flatMap(e => (e.t === 'archivo' ? [e] : [])), async e => {
       const despues = real(e.despues);
-      await acceso.cambiarArchivo(id, despues, e.padreActual);
-      reversas.push({ t: 'archivo', id, nombre, antes: e.antes, despues });
-    }
-    for (const d of p.cambiados()) {
+      await acceso.cambiarArchivo(e.id, despues, e.padreActual);
+      reversas.push({ t: 'archivo', id: e.id, nombre: e.nombre, antes: e.antes, despues });
+    });
+    await todos(p.cambiados(), async d => {
       const doc = real<Doc>({ carpeta: d.carpeta, nombre: d.nombre, id: d.id, antes: d.antes, ahora: d.ahora });
       if (d.nombre === 'matrices.json') await sincronizarCalendario(acceso, doc.antes, doc.ahora, avisos);
       const cambios = diferencias(doc.antes, doc.ahora);
@@ -80,7 +87,8 @@ export async function ejecutar(p: Pasada, esperaPcMs = 14_000): Promise<Resultad
       }
       // En una carpeta recién creada no hace falta (deshacer se la lleva entera), salvo por los eventos de las matrices
       if (!esProvisional(d.carpeta) || d.nombre === 'matrices.json') reversas.push({ t: 'doc', carpeta: doc.carpeta, nombre: doc.nombre, cambios, vacio: doc.id ? null : doc.antes });
-    }
+    });
+    // En orden: un bloque puede cambiar dos veces la misma publicación
     for (const e of p.efectos) {
       if (e.t === 'evento') {
         const id = e.despues ? await acceso.guardarEvento({ ...real(e.despues), id: e.antes?.id }) : (await acceso.borrarEvento(e.antes!.id), e.antes!.id);
@@ -98,12 +106,14 @@ export async function ejecutar(p: Pasada, esperaPcMs = 14_000): Promise<Resultad
   }
 
   // El estudio de vídeo va al final: lo hace el PC de casa y no siempre se puede deshacer
+  let fallidos = 0;
   const videos = p.efectos.flatMap(e => (e.t === 'video' ? [e.trabajo] : []));
   for (const t of videos) {
     try {
       await acceso.encolar(real(t));
       reversas.push({ t: 'video', id: t.id, pedido: t.pedido, ...(t.tipo === 'instagram' && { publicacion: (t.publicacion as IgPost).id }) });
     } catch (err) {
+      fallidos++;
       avisos.push(`No se pudo mandar al PC «${t.pedido}»: ${(err as Error).message}`);
     }
   }
@@ -114,9 +124,9 @@ export async function ejecutar(p: Pasada, esperaPcMs = 14_000): Promise<Resultad
     const res = encendido ? await acceso.respuesta(r.id, Math.max(0, fin - Date.now())).catch(() => null) : null;
     if (!res) respuestas.push(`⏳ ${r.pedido}: ${encendido ? 'el PC lo está haciendo; mira ezy_estado en un momento' : 'en cola, se hará solo cuando el PC de casa esté encendido'}`);
     else if (res.ok) respuestas.push(`PC: ${res.texto}`);
-    else avisos.push(`El PC no pudo hacer «${r.pedido}»: ${res.texto}`);
+    else { fallidos++; avisos.push(`El PC no ha podido ${r.pedido}: ${res.texto}`); }
   }
-  return { reversas, respuestas, avisos };
+  return { reversas, respuestas, avisos, fallidos };
 }
 
 /** Las celdas cuyo evento ya no existe vuelven sin `eventId`, para que se cree uno nuevo. */

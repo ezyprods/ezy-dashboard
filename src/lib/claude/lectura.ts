@@ -2,7 +2,7 @@ import { DRIVE_ROOT_FOLDER_ID, isSystemFile } from '@/lib/constants';
 import { matrixProgress, isTrackable } from '@/lib/matrixStats';
 import { readPulse } from '@/lib/pulse';
 import { resolveSendBeats, pathOf } from '@/lib/beatLibrary';
-import { findJsonFiles, listAllFolders, mapLimit, readJsonRef, type FolderInfo } from '@/lib/studioIndex';
+import { artistOf, findJsonFiles, listAllFolders, mapLimit, readJsonRef, type FolderInfo } from '@/lib/studioIndex';
 import { enabledPortalTools, type ArtistConfig, type BeatLibraryDb, type Payment, type PortalConfig, type PortalMessage, type Project, type Release, type WorkSession } from '@/types';
 import type { IgPost } from '@/types/instagram';
 import { accesoDrive as acceso, listarArchivos } from './accesoDrive';
@@ -10,7 +10,7 @@ import type { Archivo, Evento } from './acceso';
 import { nombreEstado, type Matriz } from './acciones/matrices';
 import { ESTADO_VIDEO, pcEncendido, trabajosAbiertos, type FotoEstudio, type VideoEstudio } from './estudio';
 import { historialDrive } from './historial';
-import { APARTADOS_PORTAL, ESTADOS_PAGO, ESTADOS_PROYECTO, fechaES, FORMATOS_IG, HERRAMIENTAS_PORTAL, hoyMadrid, isoAMadrid, METODOS_PAGO, norm, SERVICIOS, TIPOS_PROYECTO } from './lenguaje';
+import { APARTADOS_PORTAL, ESTADOS_PAGO, ESTADOS_PROYECTO, fechaES, FORMATOS_IG, HERRAMIENTAS_PORTAL, hoyMadrid, isoAMadrid, METODOS_PAGO, norm, SERVICIOS, TIPOS_PROYECTO, cuantos } from './lenguaje';
 import { CARPETA_MIME, elegir, ErrorAccion, falla, normalizarDoc, Pasada } from './pasada';
 
 /** Todo lo que Claude puede leer de la plataforma, en texto corto. Nunca escribe nada. */
@@ -82,7 +82,7 @@ function lineaVideo(v: VideoEstudio, posts: IgPost[] = []): string {
   const ig = publicacionDe(v, posts);
   return [
     `- ${v.nombre} (${[v.marca, v.formato].filter(Boolean).join(' · ') || 'sin formato'})${v.version && v.estado === 'para_revisar' ? ` v${v.version}` : ''}`,
-    v.rehecho && 'rehecho', v.grabado === 0 && 'sin grabar todavía', v.grabado && `${v.grabado} archivos en la carpeta`, v.pedidos.length && `${v.pedidos.length} cambios pedidos sin hacer`,
+    v.rehecho && 'rehecho', v.grabado === 0 && 'sin grabar todavía', v.grabado && `${cuantos(v.grabado, 'archivo')} en la carpeta`, v.pedidos.length && `${cuantos(v.pedidos.length, 'cambio pedido', 'cambios pedidos')} sin hacer`,
     ig?.status === 'PUBLISHED' && `PUBLICADO en Instagram el ${cuando(ig.publishedAt)}${v.estado === 'subido' ? '' : ` (en el estudio sigue como «${ESTADO_VIDEO[v.estado]}»)`}`,
     ig?.status === 'PENDING' && `programado en Instagram para el ${cuando(ig.scheduledFor)}`,
   ].filter(Boolean).join(', ');
@@ -95,7 +95,7 @@ async function verVideos(foto: FotoEstudio | null, posts: IgPost[], conSubidos: 
     const vs = foto.videos.filter(v => v.estado === e);
     if (vs.length) out.push(`${ESTADO_VIDEO[e]} (${vs.length}):`, ...vs.map(v => lineaVideo(v, posts)));
   }
-  for (const t of abiertos) out.push(t.estado === 'error' ? `- ⚠ El PC no pudo: ${t.pedido}. ${t.respuesta ?? ''}` : `- ⏳ En cola para el PC (${hace(t.creado)}): ${t.pedido}`);
+  for (const t of abiertos) out.push(t.estado === 'error' ? `- ⚠ El PC no pudo ${t.pedido}: ${t.respuesta ?? ''}` : `- ⏳ En cola para el PC (${hace(t.creado)}): ${t.pedido}`);
   out.push(`PC de casa: ${pcEncendido(foto) ? 'encendido' : `apagado desde ${cuando(new Date(foto.latido).toISOString())} (lo que se pida se hará al encenderlo)`}. Información del ${cuando(foto.hecha)}.`);
   return out;
 }
@@ -124,7 +124,7 @@ async function subidasRecientes(p: Pasada, dias: number): Promise<string[]> {
 /** Proyectos con fecha de entrega o de salida por delante (solo mira las fichas tocadas hace poco). */
 async function fechasProyectos(folders: Map<string, FolderInfo>): Promise<string[]> {
   const hoy = hoyMadrid();
-  const refs = [...(await findJsonFiles('project_config.json')).values()].filter(r => folders.has(r.parent) && Date.now() - Date.parse(r.modifiedTime) < 200 * DIA)
+  const refs = [...(await findJsonFiles('project_config.json')).values()].filter(r => artistOf(r.parent, folders) && Date.now() - Date.parse(r.modifiedTime) < 200 * DIA)
     .sort((a, b) => b.modifiedTime.localeCompare(a.modifiedTime)).slice(0, 60);
   const con = await mapLimit(refs, 12, async r => ({ r, c: await readJsonRef<Project>(r) }));
   return con.flatMap(({ r, c }) => {
@@ -137,7 +137,8 @@ async function fechasProyectos(folders: Map<string, FolderInfo>): Promise<string
 
 async function mensajesSinLeer(folders: Map<string, FolderInfo>): Promise<string[]> {
   const refs = await findJsonFiles('portal_feedback.json');
-  return (await mapLimit([...refs.values()], 8, async r => {
+  // La búsqueda mira todo el Drive: solo cuentan las carpetas de artista del estudio
+  return (await mapLimit([...refs.values()].filter(r => artistOf(r.parent, folders)), 8, async r => {
     const d = await readJsonRef<{ feedback?: PortalMessage[] }>(r);
     return (d?.feedback ?? []).filter(x => !x.isRead && !x.fromProducer).map(x => `- ${folders.get(r.parent)?.name ?? '¿?'}${x.trackTitle ? ` sobre «${x.trackTitle}»` : ''} (${cuando(x.timestamp)}): «${x.message}» [${x.id}]`);
   })).flat();
@@ -190,7 +191,7 @@ const VISTAS: Record<QueVer, (p: Pasada, nombre?: string) => Promise<string[]>> 
     const xs = p.artistas().sort((a, b) => a.name.localeCompare(b.name, 'es'));
     return [`${xs.length} artistas:`, ...xs.map(a => {
       const proyectos = p.proyectosDe(a.id).sort((x, y) => (y.modifiedTime || '').localeCompare(x.modifiedTime || ''));
-      return `- ${a.name}${db.find(x => x.id === a.id)?.status === 'archived' ? ' (archivado)' : ''}: ${proyectos.length ? `${proyectos.length} proyectos, el último ${proyectos[0].name}` : 'sin proyectos'}`;
+      return `- ${a.name}${db.find(x => x.id === a.id)?.status === 'archived' ? ' (archivado)' : ''}: ${proyectos.length ? `${cuantos(proyectos.length, 'proyecto')}, el último ${proyectos[0].name}` : 'sin proyectos'}`;
     })];
   },
   async artista(p, nombre) {
@@ -270,7 +271,7 @@ const VISTAS: Record<QueVer, (p: Pasada, nombre?: string) => Promise<string[]>> 
     return [
       `Biblioteca de beats: ${nodos.filter(n => !n.isFolder).length} archivos`,
       ...seccion('CARPETAS', hijos(raiz).map(n => `- ${n.isFolder ? `📁 ${n.name}/ (${hijos(n.id).length})` : n.name} [${n.id}]`)),
-      ...seccion('ENVÍOS EN PORTALES', db.sends.map(s => `- «${s.title}»: ${resolveSendBeats(s, indice, ids).length} beats para ${s.artistIds.map(x => p.carpetas.get(x)?.name ?? '¿?').join(', ')}${s.allowDownload ? '' : ' (solo escuchar)'} · ${cuando(s.updatedAt).slice(0, 14)} [${s.id}]`), 'Ninguno'),
+      ...seccion('ENVÍOS EN PORTALES', db.sends.map(s => `- «${s.title}»: ${cuantos(resolveSendBeats(s, indice, ids).length, 'beat')} para ${s.artistIds.map(x => p.carpetas.get(x)?.name ?? '¿?').join(', ')}${s.allowDownload ? '' : ' (solo escuchar)'} · ${cuando(s.updatedAt).slice(0, 14)} [${s.id}]`), 'Ninguno'),
       ...seccion('RESERVADOS', db.assignments.map(x => `- ${x.fileName} → ${x.artistName}`)),
     ];
   },

@@ -6,7 +6,7 @@ import { atenderMcp } from '@/lib/claude/mcp';
  * plataforma); sin ella responde 404, como si no hubiera nada.
  */
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const nada = () => new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
 

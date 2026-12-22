@@ -72,3 +72,13 @@ describe('diferencias', () => {
     expect(conflictos).toHaveLength(1);
   });
 });
+
+describe('instrucciones para el proyecto de Claude', () => {
+  it('solo nombran herramientas y acciones que existen', async () => {
+    const { INSTRUCCIONES_PROYECTO } = await import('@/lib/claude/instrucciones');
+    const { readFileSync } = await import('node:fs');
+    const mcp = readFileSync('src/lib/claude/mcp.ts', 'utf8');
+    for (const h of INSTRUCCIONES_PROYECTO.match(/ezy_\w+/g)!) expect(mcp).toContain(`'${h}'`);
+    for (const a of INSTRUCCIONES_PROYECTO.match(/video\.\w+/g)!) expect(CATALOGO[a]).toBeTruthy();
+  });
+});

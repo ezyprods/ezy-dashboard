@@ -5,7 +5,7 @@ import { historialDrive } from '@/lib/claude/historial';
 import { aplicar } from '@/lib/claude/motor';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 /** Un bloque del historial, con lo que hizo. */
 export async function GET(request: Request) {

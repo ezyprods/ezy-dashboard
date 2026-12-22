@@ -1,7 +1,7 @@
 import { newId, resolveSendBeats, type LibraryNode } from '@/lib/beatLibrary';
 import { completePortalModules, defaultPortalConfig } from '@/lib/defaults';
 import type { BeatLibraryDb, BeatSend, PortalConfig, PortalMessage, PortalToolId, Release } from '@/types';
-import { APARTADOS_PORTAL, HERRAMIENTAS_PORTAL, norm } from '../lenguaje';
+import { APARTADOS_PORTAL, HERRAMIENTAS_PORTAL, norm, cuantos } from '../lenguaje';
 import { elegir, falla, type Pasada } from '../pasada';
 import { corto, enumerar, lista, poner, txt, type Hacer } from './tipos';
 
@@ -55,7 +55,7 @@ const leido: Hacer = async (p, a) => {
   const cuales = b.feedback.filter(m => !m.isRead && !m.fromProducer && (!ids || ids.includes(m.id)));
   if (!cuales.length) falla(`${artista.name} no tiene mensajes sin leer`);
   for (const m of cuales) m.isRead = true;
-  return `${cuales.length} mensajes de ${artista.name} marcados como leídos`;
+  return `${cuantos(cuales.length, 'mensaje')} de ${artista.name}: leído`;
 };
 
 const editarPreview: Hacer = async (p, a) => {
@@ -111,7 +111,7 @@ const enviar: Hacer = async (p, a) => {
   envio.updatedAt = p.iso;
   const n = resolveSendBeats(envio, indice, new Set(db.assignments.map(x => x.fileId))).length;
   if (!n) falla('ahí no hay ningún beat que enseñar (vacío o todo reservado)');
-  return `${ampliado ? 'Ampliar el envío' : 'Enviar'} «${envio.title}» (${n} beats${envio.allowDownload ? ', con descarga' : ', solo escuchar'}) al portal de ${enumerar(artistas.map(x => x.name))}`;
+  return `${ampliado ? 'Ampliar el envío' : 'Enviar'} «${envio.title}» (${cuantos(n, 'beat')}${envio.allowDownload ? ', con descarga' : ', solo escuchar'}) al portal de ${enumerar(artistas.map(x => x.name))}`;
 };
 const editarEnvio: Hacer = async (p, a) => {
   const { db, nodo, indice } = await biblioteca(p);
@@ -125,7 +125,7 @@ const editarEnvio: Hacer = async (p, a) => {
   s.itemIds = cambia(s.itemIds, lista(a.añadir_beats).map(x => nodo(x).id), lista(a.quitar_beats).map(x => nodo(x).id));
   if (!s.artistIds.length || !s.itemIds.length) falla('se quedaría sin artistas o sin beats: usa beats.retirar_envio');
   s.updatedAt = p.iso;
-  return `Envío «${viejo}»: ${resolveSendBeats(s, indice, new Set(db.assignments.map(x => x.fileId))).length} beats para ${enumerar(s.artistIds.map(x => p.carpetas.get(x)?.name ?? '¿?'))}`;
+  return `Envío «${viejo}»: ${cuantos(resolveSendBeats(s, indice, new Set(db.assignments.map(x => x.fileId))).length, 'beat')} para ${enumerar(s.artistIds.map(x => p.carpetas.get(x)?.name ?? '¿?'))}`;
 };
 const retirar: Hacer = async (p, a) => {
   const { db } = await biblioteca(p);

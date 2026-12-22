@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FolderInfo } from '@/lib/studioIndex';
 import { isTrackable, matrixProgress } from '@/lib/matrixStats';
 import type { GridCell, ProductionGrid } from '@/types';
-import { ESTADOS_CELDA, ESTADOS_MATRIZ, fechaES, isoAMadrid, norm, TIPOS_FASE } from '../lenguaje';
+import { ESTADOS_CELDA, ESTADOS_MATRIZ, fechaES, isoAMadrid, norm, TIPOS_FASE, cuantos } from '../lenguaje';
 import { elegir, falla, type Pasada } from '../pasada';
 import { corto, enumerar, idCorto, lista, poner, txt, type Hacer } from './tipos';
 
@@ -75,7 +75,7 @@ const crear: Hacer = async (p, a) => {
     id: randomUUID(), name: txt(a.nombre)!, projectId: a.proyecto ? p.proyecto(a.proyecto, artista.id).proyecto.id : null,
     productionGrid: { columns, rows, mode: 'simple' }, forceStatus: 'active', createdAt: p.iso,
   });
-  return `Matriz nueva «${a.nombre}» (${artista.name}): ${rows.length} canciones × ${columns.map(c => c.name).join(', ')}`;
+  return `Matriz nueva «${a.nombre}» (${artista.name}): ${cuantos(rows.length, 'canción', 'canciones')} × ${columns.map(c => c.name).join(', ')}`;
 };
 
 const editar: Hacer = async (p, a) => {
@@ -186,7 +186,7 @@ const eliminar: Hacer = async (p, a) => {
   const d = await buscar(p, a.matriz, a.artista);
   const doc = await p.doc<DocMatrices>(d.artista.id, 'matrices.json', VACIO);
   doc.matrices = doc.matrices.filter(m => m.id !== d.m.id);
-  return `ELIMINAR la matriz «${d.m.name}» (${d.artista.name}, ${rejilla(d.m).rows.length} canciones, ${matrixProgress(d.m).percent} %)`;
+  return `ELIMINAR la matriz «${d.m.name}» (${d.artista.name}, ${cuantos(rejilla(d.m).rows.length, 'canción', 'canciones')}, ${matrixProgress(d.m).percent} %)`;
 };
 
 export const matrices: Record<string, Hacer> = {

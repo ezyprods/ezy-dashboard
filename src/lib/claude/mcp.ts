@@ -29,7 +29,7 @@ export function contar(r: Respuesta): Salida {
       `Enséñale esto y pregúntale. Solo si dice que sí en el chat, repite la misma llamada añadiendo confirmar: "${r.codigo}".`,
     ].join('\n'));
     case 'hecho': return ok([
-      r.repetido ? 'Este bloque ya estaba aplicado (no se ha repetido nada):' : 'HECHO:', listado(r, '✓'), '', `Se puede deshacer con ezy_deshacer, id "${r.id}".`,
+      r.repetido ? 'Este bloque ya estaba aplicado (no se ha repetido nada):' : r.parcial ? 'HECHO SOLO EN PARTE. Cuéntale a Pablo lo que no ha salido (⚠):' : 'HECHO:', listado(r, '✓'), '', `Se puede deshacer con ezy_deshacer, id "${r.id}".`,
     ].join('\n'));
   }
 }

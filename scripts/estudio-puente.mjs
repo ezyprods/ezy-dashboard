@@ -195,6 +195,6 @@ async function vuelta() {
 
 log('en marcha ·', ESTUDIO);
 for (let fallos = 0; ;) {
-  try { await vuelta(); fallos = 0; await espera(6000); }
+  try { await vuelta(); fallos = 0; await espera(3000); }
   catch (e) { log('error:', e.message); base = null; fallos++; await espera(Math.min(300_000, 15_000 * fallos)); }
 }

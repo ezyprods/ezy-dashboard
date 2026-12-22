@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sanitizeInput } from '@/lib/instagram/validate';
 import type { IgMediaItem, IgPost } from '@/types/instagram';
 import { campoFicha, camposFicha, fichaDe, formatos, plantilla, type VideoEstudio } from '../estudio';
-import { fechaES, FORMATOS_IG, isoAMadrid, madridAIso, norm } from '../lenguaje';
+import { fechaES, FORMATOS_IG, isoAMadrid, madridAIso, norm, cuantos } from '../lenguaje';
 import { elegir, falla, type Pasada } from '../pasada';
 import { corto, enumerar, lista, txt, type Hacer } from './tipos';
 
@@ -146,7 +146,7 @@ const definitivo: Hacer = async (p, a) => {
   const v = await p.video(a.video, ['para_revisar']);
   const n = Number(/\d+/.exec(txt(a.version)!)?.[0]);
   if (n !== v.version) falla(`la última entrega de «${v.nombre}» es la v${v.version}, no la ${a.version}`);
-  if (v.pedidos.length) p.aviso(`«${v.nombre}» tiene ${v.pedidos.length} cambios pedidos sin hacer: ${enumerar(v.pedidos.map(x => corto(x, 60)), 3)}.`);
+  if (v.pedidos.length) p.aviso(`«${v.nombre}» tiene ${cuantos(v.pedidos.length, 'cambio pedido', 'cambios pedidos')} sin hacer: ${enumerar(v.pedidos.map(x => corto(x, 60)), 3)}.`);
   p.encolarVideo({ tipo: 'definitivo', ruta: v.ruta, version: n }, `archivar «${v.nombre}» v${n} como definitivo`);
   return `DEFINITIVO: «${v.nombre}» v${n} ${v.rehecho ? 'sustituye al definitivo que había (que queda guardado en sus versiones)' : 'pasa entero a 3 Editados (No Subidos)'}`;
 };
