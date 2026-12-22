@@ -11,15 +11,16 @@ import type { PortalToolId } from '@/types/portal';
  * It must live next to `app` (src/), a proxy.ts at the repo root is never loaded.
  */
 
-// Open to everyone: the studio lock itself, better-auth / Google OAuth, the artist portal
-// and Vercel Cron (the cron route checks CRON_SECRET on its own)
-const PUBLIC_PREFIXES = ['/api/studio', '/api/auth', '/api/portal', '/api/cron'];
+// Open to everyone: the studio lock itself, the artist portal and Vercel Cron.
+// Each of these checks its own credential in the route (portal session cookie, CRON_SECRET,
+// HUB_TOKEN for the hub feed…).
+const PUBLIC_PREFIXES = ['/api/studio', '/api/portal', '/api/cron', '/api/hub'];
 
 // Read-only endpoints used by the artist portal and the /previews share page. They only match a
 // Drive id, so the static routes next to them (/api/files/path, /api/files/trash…) stay private.
 const DRIVE_ID = '[A-Za-z0-9_-]{20,}';
 const PUBLIC_READS = [
-  new RegExp(`^/api/audio/${DRIVE_ID}(?:/info|/resolve|/meta)?$`),
+  new RegExp(`^/api/audio/${DRIVE_ID}(?:/info|/meta)?$`),
   new RegExp(`^/api/files/${DRIVE_ID}$`),
   new RegExp(`^/api/releases/${DRIVE_ID}$`),
   // Images Instagram downloads when publishing. The route itself only serves files signed with ?s=

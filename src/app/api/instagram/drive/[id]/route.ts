@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { originGuard, meterStream } from '@/lib/originBudget';
 import { getGoogleAccessToken } from '@/lib/googleTokenCache';
 
+import { requireStudio } from '@/lib/routeAuth';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -10,6 +11,8 @@ export const dynamic = 'force-dynamic';
 const MAX_BYTES = 60 * 1024 * 1024;
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await requireStudio();
+  if (denied) return denied;
   const blocked = await originGuard('instagram');
   if (blocked) return blocked;
   const { id } = await params;

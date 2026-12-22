@@ -12,6 +12,7 @@ import { isSoundCloudPlaylist, fetchSoundCloudPlaylist } from '../soundcloud_pla
 import { getSpotifyTrackMetadata, pickBestYouTubeMatch } from '../engines';
 import { getSpotifyUser } from '@/lib/spotify';
 
+import { requireStudioOrPortalTool } from '@/lib/routeAuth';
 export const maxDuration = 60;
 
 const AES_KEY_HEX = 'C5D58EF67A7584E4A29F6C35BBC4EB12';
@@ -123,17 +124,6 @@ async function searchYouTubeFirstVideoId(query: string): Promise<string | null> 
     }
   } catch (e) {}
 
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const yts = require('@vreden/youtube_scraper');
-    const sRes = await yts.search(query);
-    const list = sRes.results || sRes.result || [];
-    const first = list.find((r: any) => (r.type === 'video' || r.videoId) && (r.url || r.videoId));
-    if (first) {
-      return first.videoId || (first.url ? getYouTubeVideoId(first.url) : null);
-    }
-  } catch (e) {}
-
   return null;
 }
 
@@ -223,6 +213,8 @@ async function getSaveTubeInfo(videoId: string) {
 }
 
 export async function POST(req: Request) {
+  const denied = await requireStudioOrPortalTool('downloader');
+  if (denied) return denied;
   try {
     const { url } = await req.json();
     if (!url || typeof url !== 'string' || !url.trim()) {

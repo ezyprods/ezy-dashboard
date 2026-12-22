@@ -4,7 +4,10 @@ import path from 'path';
 import * as NodeID3 from 'node-id3';
 import { contentDisposition } from '@/lib/serverFiles';
 
+import { requireStudioOrPortalTool } from '@/lib/routeAuth';
 export async function POST(req: NextRequest) {
+  const denied = await requireStudioOrPortalTool('tags');
+  if (denied) return denied;
   const blocked = await originGuard('tools');
   if (blocked) return blocked;
   try {

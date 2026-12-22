@@ -16,6 +16,8 @@ import { findDelivery, publishDelivery } from '../deliver';
 
 import { downloadVerifiedVideo, downloadUrlViaYtdlp } from '../reliable';
 import { AudioProcessOptions } from '../processor';
+import { requireStudioOrPortalTool } from '@/lib/routeAuth';
+
 
 export const maxDuration = 300;
 
@@ -39,6 +41,8 @@ function findAudioFileInTmpDir(id: string): string | null {
 }
 
 export async function GET(req: Request) {
+  const denied = await requireStudioOrPortalTool('downloader');
+  if (denied) return denied;
   const blocked = await originGuard('downloader');
   if (blocked) return blocked;
   try {

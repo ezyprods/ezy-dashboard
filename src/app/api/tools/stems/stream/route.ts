@@ -5,9 +5,12 @@ import path from 'path';
 import { existsSync } from 'fs';
 import { readFile } from 'fs/promises';
 
+import { requireStudioOrPortalTool } from '@/lib/routeAuth';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const denied = await requireStudioOrPortalTool('stems');
+  if (denied) return denied;
   const blocked = await originGuard('tools');
   if (blocked) return blocked;
   try {

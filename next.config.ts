@@ -2,7 +2,6 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   serverExternalPackages: [
-    '@vreden/youtube_scraper',
     'ffmpeg-static',
     'music-tempo',
     'meyda',

@@ -16,10 +16,14 @@ import os from 'os';
 import path from 'path';
 import fs from 'fs';
 
+import { requireStudioOrPortalTool } from '@/lib/routeAuth';
+
 // Critical: Vercel default is 10s. Downloads need up to 5min on Pro plan.
 export const maxDuration = 300;
 
 export async function POST(req: Request) {
+  const denied = await requireStudioOrPortalTool('downloader');
+  if (denied) return denied;
   const blocked = await originGuard('downloader');
   if (blocked) return blocked;
   const body = await req.json();

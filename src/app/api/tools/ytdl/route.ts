@@ -11,11 +11,15 @@ import {
   pickBestYouTubeMatch,
 } from './engines';
 
+import { requireStudioOrPortalTool } from '@/lib/routeAuth';
+
 const cleanTitle = (t: string) => t.replace(/[\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim() || 'audio';
 
 export const maxDuration = 300;
 
 export async function GET(req: Request) {
+  const denied = await requireStudioOrPortalTool('downloader');
+  if (denied) return denied;
   const blocked = await originGuard('downloader');
   if (blocked) return blocked;
   try {

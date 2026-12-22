@@ -288,20 +288,6 @@ export async function searchYouTubeVideoIds(query: string, limit = 3): Promise<s
     }
   } catch (e) {}
 
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const yts = require('@vreden/youtube_scraper');
-    const sRes = await yts.search(query);
-    const list = sRes.results || sRes.result || [];
-    for (const r of list) {
-      const vid = r.videoId || (r.url ? getYouTubeVideoId(r.url) : null);
-      if (vid && !ids.includes(vid)) {
-        ids.push(vid);
-        if (ids.length >= limit) return ids;
-      }
-    }
-  } catch (e) {}
-
   return ids;
 }
 

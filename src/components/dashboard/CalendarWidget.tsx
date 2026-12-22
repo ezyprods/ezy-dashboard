@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react';
 import { Calendar, Loader2, AlertCircle, Plus } from 'lucide-react';
 import { format, isToday, isTomorrow, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { authClient } from '@/lib/auth-client';
 import { Button } from '@/components/ui/Button';
 
 interface CalendarEvent {

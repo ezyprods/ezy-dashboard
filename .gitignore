@@ -48,3 +48,6 @@ test-google.js
 
 # registro del programa de descargas del PC de casa
 scripts/*.log
+
+# local state of the one-off import scripts (real catalogue paths and Drive ids)
+scripts/*-progress.json
