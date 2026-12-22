@@ -29,6 +29,7 @@ const PUBLIC_ROUTES: Record<string, string> = {
   'portal/[id]/downloads': 'portal session cookie',
   'portal/[id]/releases/[releaseId]': 'portal session cookie',
   'hub/v1/pendientes': 'HUB_TOKEN bearer (503 without it)',
+  'mcp/[clave]': 'signed key in the address, checked against the active one (404 without it)',
 };
 
 const GUARD = /^\s*const denied = await requireStudio(?:\(\)|OrPortalTool\('[a-z]+'\));\s*\n\s*if \(denied\) return denied;/;

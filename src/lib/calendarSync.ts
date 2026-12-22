@@ -32,7 +32,7 @@ function collectCells(grid: any) {
  * save, so it is inherited from the previously stored grid; otherwise every save would
  * insert a duplicated event.
  */
-export async function syncProductionGridToGoogleCalendar(title: string, newGrid: any, oldGrid: any) {
+export async function syncProductionGridToGoogleCalendar(title: string, newGrid: any, oldGrid: any, oldTitle: string = title) {
   try {
     const auth = getCalendarAuthClient();
     const calendar = calendarApi({ version: 'v3', auth });
@@ -42,13 +42,16 @@ export async function syncProductionGridToGoogleCalendar(title: string, newGrid:
     const oldCellsMap = collectCells(oldGrid);
 
     for (const [key, { cell, rowName, colName }] of newCellsMap.entries()) {
-      const oldCell = oldCellsMap.get(key)?.cell;
+      const old = oldCellsMap.get(key);
+      const oldCell = old?.cell;
 
       if (!cell.eventId && oldCell?.eventId) {
         cell.eventId = oldCell.eventId;
       }
 
       const isChanged = !oldCell ||
+        // The event title carries these three names
+        oldTitle !== title || old?.rowName !== rowName || old?.colName !== colName ||
         oldCell.dueDate !== cell.dueDate ||
         oldCell.status !== cell.status ||
         oldCell.notes !== cell.notes ||

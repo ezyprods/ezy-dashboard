@@ -74,10 +74,10 @@ let folderCache: { at: number; folders: Map<string, FolderInfo> } | null = null;
 let folderRequest: Promise<Map<string, FolderInfo>> | null = null;
 const FOLDER_TTL_MS = 30_000;
 
-/** Todas las carpetas del Drive con su carpeta madre (1–2 peticiones, compartidas 30 s). */
-export async function listAllFolders(): Promise<Map<string, FolderInfo>> {
-  if (folderCache && Date.now() - folderCache.at < FOLDER_TTL_MS) return folderCache.folders;
-  if (folderRequest) return folderRequest;
+/** Todas las carpetas del Drive con su carpeta madre (1–2 peticiones, compartidas 30 s; `fresh` las vuelve a pedir). */
+export async function listAllFolders(fresh = false): Promise<Map<string, FolderInfo>> {
+  if (!fresh && folderCache && Date.now() - folderCache.at < FOLDER_TTL_MS) return folderCache.folders;
+  if (!fresh && folderRequest) return folderRequest;
   folderRequest = (async () => {
     const drive = getDriveService();
     const folders = new Map<string, FolderInfo>();

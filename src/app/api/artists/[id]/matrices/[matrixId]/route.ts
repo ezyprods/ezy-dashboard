@@ -20,7 +20,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: 'Matrix not found' }, { status: 404 });
     }
 
-    const oldGrid = data.matrices[matrixIndex].productionGrid;
+    const { productionGrid: oldGrid, name: oldName } = data.matrices[matrixIndex];
     const updatedMatrix = {
       ...data.matrices[matrixIndex],
       ...body,
@@ -32,9 +32,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       updatedMatrix.forceStatus = body.forceStatus;
     }
 
-    if (body.productionGrid) {
-      const projectName = updatedMatrix.name || 'Matriz';
-      await syncProductionGridToGoogleCalendar(projectName, body.productionGrid, oldGrid);
+    if (updatedMatrix.productionGrid && (body.productionGrid || updatedMatrix.name !== oldName)) {
+      await syncProductionGridToGoogleCalendar(updatedMatrix.name || 'Matriz', updatedMatrix.productionGrid, oldGrid, oldName || 'Matriz');
     }
 
     data.matrices[matrixIndex] = updatedMatrix;

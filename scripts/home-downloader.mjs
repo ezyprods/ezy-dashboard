@@ -1,7 +1,7 @@
 // Programa del PC de casa: baja de YouTube lo que pide la web (ver src/app/api/tools/ytdl/home.ts).
 // Arranca solo al iniciar sesión (tarea de Windows "Ezy Descargas").  Registro: home-downloader.log
 import { drive as driveApi, auth } from '@googleapis/drive';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -107,6 +107,15 @@ async function tick() {
     handle(folder, job).finally(() => running.delete(job.id));
   }
 }
+
+// El puente del estudio de vídeo va en su propio proceso: si falla, las descargas siguen (y se vuelve a abrir)
+const abrirPuente = () => {
+  const p = spawn(process.execPath, [path.join(root, 'scripts', 'estudio-puente.mjs')], { cwd: root, windowsHide: true, stdio: 'ignore' });
+  let visto = false;
+  const otraVez = () => { if (!visto) { visto = true; setTimeout(abrirPuente, 300_000); } };
+  p.once('error', otraVez).once('exit', otraVez);
+};
+abrirPuente();
 
 log('en marcha');
 for (;;) {

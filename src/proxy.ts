@@ -13,8 +13,8 @@ import type { PortalToolId } from '@/types/portal';
 
 // Open to everyone: the studio lock itself, the artist portal and Vercel Cron.
 // Each of these checks its own credential in the route (portal session cookie, CRON_SECRET,
-// HUB_TOKEN for the hub feed…).
-const PUBLIC_PREFIXES = ['/api/studio', '/api/portal', '/api/cron', '/api/hub'];
+// HUB_TOKEN for the hub feed, the signed key in the Claude connector address…).
+const PUBLIC_PREFIXES = ['/api/studio', '/api/portal', '/api/cron', '/api/hub', '/api/mcp'];
 
 // Read-only endpoints used by the artist portal and the /previews share page. They only match a
 // Drive id, so the static routes next to them (/api/files/path, /api/files/trash…) stay private.

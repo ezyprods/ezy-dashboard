@@ -1,6 +1,7 @@
 import { getDriveService } from '@/lib/drive';
 import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
 import { listAllFolders, mapLimit, type FolderInfo } from '@/lib/studioIndex';
+import { systemFolder } from '@/lib/systemFolder';
 
 /**
  * Copia de seguridad de los datos de la plataforma (fichas, matrices, pagos, portales…).
@@ -10,7 +11,6 @@ import { listAllFolders, mapLimit, type FolderInfo } from '@/lib/studioIndex';
  * nada por Vercel (va de Drive a Drive) y ocupa menos de 1 MB. Los audios no se copian.
  */
 
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const SHARED = { supportsAllDrives: true };
 const LIST = { ...SHARED, includeItemsFromAllDrives: true };
 const PREFIX = 'copia-ezy-';
@@ -19,23 +19,8 @@ const EVERY_MS = 6.5 * 86_400_000;
 
 export interface BackupInfo { at: string; files: number }
 
-async function childFolder(parent: string, name: string, create: boolean): Promise<string | null> {
-  const drive = getDriveService();
-  const found = await drive.files.list({
-    q: `'${parent}' in parents and name='${name}' and mimeType='${FOLDER_MIME}' and trashed=false`,
-    fields: 'files(id)', orderBy: 'createdTime', pageSize: 1, ...LIST,
-  });
-  if (found.data.files?.[0]?.id) return found.data.files[0].id;
-  if (!create) return null;
-  // Sin compartir: dentro hay teléfonos, emails y pagos
-  const made = await drive.files.create({ requestBody: { name, mimeType: FOLDER_MIME, parents: [parent] }, fields: 'id', ...SHARED });
-  return made.data.id!;
-}
-
-async function backupFolder(create: boolean): Promise<string | null> {
-  const system = await childFolder(DRIVE_ROOT_FOLDER_ID, '00_SISTEMA', create);
-  return system ? childFolder(system, 'copias', create) : null;
-}
+// Sin compartir: dentro hay teléfonos, emails y pagos
+const backupFolder = (create: boolean) => systemFolder(['copias'], create);
 
 async function listBackups(folder: string) {
   const res = await getDriveService().files.list({

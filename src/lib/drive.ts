@@ -9,8 +9,13 @@ import type { DriveFile, FileType } from '@/types';
  */
 export const escapeDriveQuery = (value: string) => String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
+// Un solo cliente por función: guarda el pase de Google y lo renueva cuando caduca. Con uno nuevo en cada
+// llamada, una pantalla pedía más de cien pases y Google los frenaba (hasta 23 s de espera).
+let authClient: InstanceType<typeof driveAuth.OAuth2> | null = null;
+
 // Cliente de Google Auth para Drive
 export const getDriveAuthClient = () => {
+  if (authClient) return authClient;
   const oauth2Client = new driveAuth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
@@ -22,6 +27,7 @@ export const getDriveAuthClient = () => {
     oauth2Client.setCredentials({ refresh_token: token });
   }
 
+  authClient = oauth2Client;
   return oauth2Client;
 };
 

@@ -6,7 +6,11 @@ import { auth as calendarAuth, calendar as calendarApi } from '@googleapis/calen
  * client comes from the same `@googleapis/calendar` copy of google-auth-library
  * that consumes it (the per-API packages don't share one).
  */
+let authClient: InstanceType<typeof calendarAuth.OAuth2> | null = null;
+
+/** Uno por función, para no pedir un pase nuevo a Google en cada llamada. */
 export const getCalendarAuthClient = () => {
+  if (authClient) return authClient;
   const oauth2Client = new calendarAuth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
@@ -18,6 +22,7 @@ export const getCalendarAuthClient = () => {
     oauth2Client.setCredentials({ refresh_token: token });
   }
 
+  authClient = oauth2Client;
   return oauth2Client;
 };
 
