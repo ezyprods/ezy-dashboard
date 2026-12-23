@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { originGuard } from '@/lib/originBudget';
 import { v4 as uuidv4 } from 'uuid';
 import { tasks, broadcast, completedFileBuffers } from '../state';
 import {
@@ -24,8 +23,6 @@ export const maxDuration = 300;
 export async function POST(req: Request) {
   const denied = await requireStudioOrPortalTool('downloader');
   if (denied) return denied;
-  const blocked = await originGuard('downloader');
-  if (blocked) return blocked;
   const body = await req.json();
   const {
     url,

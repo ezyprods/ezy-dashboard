@@ -43,8 +43,6 @@ function findAudioFileInTmpDir(id: string): string | null {
 export async function GET(req: Request) {
   const denied = await requireStudioOrPortalTool('downloader');
   if (denied) return denied;
-  const blocked = await originGuard('downloader');
-  if (blocked) return blocked;
   try {
     const { searchParams } = new URL(req.url);
     const taskId = searchParams.get('taskId');
@@ -63,6 +61,9 @@ export async function GET(req: Request) {
         const url = await publishDelivery(buffer, name, headers['Content-Type'], taskId);
         if (url) return asLink(url);
       }
+      // Solo lo que sale por Vercel gasta el límite: la entrega por Drive nunca se frena
+      const blocked = await originGuard('downloader');
+      if (blocked) return blocked;
       return new NextResponse(meterBuffer(buffer) as any, { headers });
     };
     if (direct && taskId) {

@@ -3,7 +3,8 @@ import { getDriveService } from '@/lib/drive';
 import { getCalendarService } from '@/lib/calendarAuth';
 import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
 import { isCronAuthorized } from '@/lib/instagram/secrets';
-import { downloadVerifiedVideo } from '../../tools/ytdl/reliable';
+import { downloadVerifiedVideo, downloadUrlViaYtdlp } from '../../tools/ytdl/reliable';
+import { getYouTubeVideoId } from '../../tools/ytdl/engines';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -117,10 +118,29 @@ async function checkOnce(): Promise<string | null> {
   }
 }
 
+/** Diagnóstico a mano: `?url=…&motor=nube|cookies|completo` prueba un enlace y no guarda ni avisa de nada. */
+async function diagnose(url: string, motor: string) {
+  if (!/^https:\/\/([a-z]+\.)?(youtube|soundcloud)\.com\//.test(url)) return { ok: false, error: 'Enlace no admitido' };
+  const started = Date.now();
+  const options = { format: 'mp3', quality: '320' } as const;
+  try {
+    const videoId = getYouTubeVideoId(url);
+    const audio = motor === 'completo' && videoId
+      ? await downloadVerifiedVideo(videoId, options)
+      : await downloadUrlViaYtdlp(url, options, { useCookies: motor === 'cookies', videoId });
+    return { ok: true, engine: audio.engine, seconds: audio.durationSeconds, bytes: audio.buffer.length, ms: Date.now() - started };
+  } catch (e) {
+    return { ok: false, error: String((e as Error)?.message || e).slice(0, 300), ms: Date.now() - started };
+  }
+}
+
 export async function GET(request: Request) {
   if (!isCronAuthorized(request)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
+  const { searchParams } = new URL(request.url);
+  const testUrl = searchParams.get('url');
+  if (testUrl) return NextResponse.json(await diagnose(testUrl, searchParams.get('motor') || 'nube'));
 
   // Un fallo puntual no es una avería: se reintenta una vez antes de dar la alarma.
   let error = await checkOnce();

@@ -20,8 +20,6 @@ export const maxDuration = 300;
 export async function GET(req: Request) {
   const denied = await requireStudioOrPortalTool('downloader');
   if (denied) return denied;
-  const blocked = await originGuard('downloader');
-  if (blocked) return blocked;
   try {
     const { searchParams } = new URL(req.url);
     const rawUrl = searchParams.get('url') || searchParams.get('resolvedUrl');
@@ -87,6 +85,9 @@ export async function GET(req: Request) {
     const direct = await publishDelivery(result.buffer, `${cleanTitle(title)}.mp3`, 'audio/mpeg');
     if (direct) return NextResponse.redirect(direct, { status: 303, headers: { 'Cache-Control': 'no-store' } });
 
+    // Solo lo que sale por Vercel gasta el límite: la entrega por Drive nunca se frena
+    const blocked = await originGuard('downloader');
+    if (blocked) return blocked;
     return new NextResponse(meterBuffer(result.buffer) as any, {
       headers: {
         'Content-Type': 'audio/mpeg',
