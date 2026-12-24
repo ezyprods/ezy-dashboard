@@ -17,6 +17,8 @@ export interface SongRequestBody {
   trimSilence?: boolean;
   /** Sin usar el PC del estudio aunque esté encendido (se activa con ?sinpc=1, para comprobarlo). */
   sinPc?: boolean;
+  /** La baja el programa de este ordenador (localHelper.ts): el servidor solo dice qué vídeo es. */
+  ayudante?: boolean;
 }
 
 export interface ReadySong {
@@ -41,8 +43,9 @@ export class DefinitiveError extends Error {}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Lee la respuesta de /process: una línea JSON por paso. */
-export async function readSongStream(body: ReadableStream<Uint8Array>, onProgress?: (p: SongProgress) => void): Promise<SongOutcome> {
+/** Una respuesta con una línea JSON por paso. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function* readSteps(body: ReadableStream<Uint8Array>): AsyncGenerator<any> {
   const reader = body.pipeThrough(new TextDecoderStream() as unknown as ReadableWritablePair<string, Uint8Array>).getReader();
   let rest = '';
   for (;;) {
@@ -50,15 +53,21 @@ export async function readSongStream(body: ReadableStream<Uint8Array>, onProgres
     const lines = (rest + (value || '')).split('\n');
     rest = done ? '' : lines.pop()!;
     for (const line of lines) {
-      if (!line.trim()) continue;
-      const step = JSON.parse(line);
-      if (step.tipo === 'progreso') onProgress?.(step);
-      else if (step.tipo === 'listo') return { tipo: 'listo', song: { ...step, at: Date.now() } };
-      else if (step.tipo === 'espera') return step;
-      else if (step.tipo === 'error') throw step.definitivo ? new DefinitiveError(step.error) : new Error(step.error);
+      if (line.trim()) yield JSON.parse(line);
     }
-    if (done) throw new Error('Se cortó la conexión. Inténtalo de nuevo.');
+    if (done) return;
   }
+}
+
+/** Lee la respuesta de /process. */
+export async function readSongStream(body: ReadableStream<Uint8Array>, onProgress?: (p: SongProgress) => void): Promise<SongOutcome> {
+  for await (const step of readSteps(body)) {
+    if (step.tipo === 'progreso') onProgress?.(step);
+    else if (step.tipo === 'listo') return { tipo: 'listo', song: { ...step, at: Date.now() } };
+    else if (step.tipo === 'espera') return step;
+    else if (step.tipo === 'error') throw step.definitivo ? new DefinitiveError(step.error) : new Error(step.error);
+  }
+  throw new Error('Se cortó la conexión. Inténtalo de nuevo.');
 }
 
 /** Consigue una canción; repite sola los fallos pasajeros. */
@@ -86,9 +95,9 @@ const BETWEEN_SAVES_MS = 4000;
 let turn: Promise<unknown> = Promise.resolve();
 
 /** Guarda en Descargas. De una en una: si se pide otra antes de que empiece, el navegador anula la primera. */
-function oneAtATime(start: () => void | Promise<void>): Promise<void> {
+function oneAtATime(start: () => void | Promise<void>, pause = BETWEEN_SAVES_MS): Promise<void> {
   const saved = turn.then(start);
-  turn = saved.catch(() => {}).then(() => sleep(BETWEEN_SAVES_MS));
+  turn = saved.catch(() => {}).then(() => sleep(pause));
   return saved;
 }
 
@@ -125,6 +134,6 @@ export const saveToDownloads = (song: ReadySong) =>
 /** Un archivo hecho en este ordenador. */
 export async function saveBlobToDownloads(blob: Blob, name: string): Promise<void> {
   const href = URL.createObjectURL(blob);
-  await oneAtATime(() => clickLink(href, name));
+  await oneAtATime(() => clickLink(href, name), 500);
   setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }

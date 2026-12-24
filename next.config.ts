@@ -55,6 +55,18 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // EZY Descargas (el programa que baja canciones): siempre la última versión, y el instalador se guarda, no se abre
+        source: "/descargas/:path*",
+        headers: [{ key: "Cache-Control", value: "no-cache" }],
+      },
+      {
+        source: "/descargas/:name*.cmd",
+        headers: [
+          { key: "Content-Type", value: "application/octet-stream" },
+          { key: "Content-Disposition", value: "attachment" },
+        ],
+      },
+      {
         // Apply Cross-Origin Isolation headers to all dashboard and portal routes
         // Required for SharedArrayBuffer used by FFmpeg.wasm
         source: "/((?!api|_next|favicon|icon).*)",

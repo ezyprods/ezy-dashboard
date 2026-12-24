@@ -1,0 +1,2 @@
+# Windows necesita los saltos de linea CRLF en los .cmd: se guardan tal cual
+*.cmd -text

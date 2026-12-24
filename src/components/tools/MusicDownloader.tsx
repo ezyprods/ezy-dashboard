@@ -34,6 +34,9 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
 import { RecordError, canRecordHere, openRecorder, type Recorder } from '@/lib/browserRecorder';
 import { encodeRecording, type Recording } from '@/lib/recordingEncoder';
+import { HELPER_AT_ONCE, HelperGone, INSTALLER_NAME, helperSong } from '@/lib/localHelper';
+import { useLocalHelper } from '@/lib/hooks/useLocalHelper';
+import { parseLink } from '@/app/api/tools/ytdl/links';
 import { DefinitiveError, isExpired, requestSong, safeName, saveBlobToDownloads, saveToDownloads, type ReadySong, type SongRequestBody } from '@/lib/songDownload';
 
 interface YtdlTask {
@@ -288,9 +291,51 @@ export function MusicDownloader() {
   const queueRef = useRef<{ id: string; body: SongRequestBody }[]>([]);
   const runningRef = useRef(new Set<string>());
 
+  // ── EZY Descargas: el programa de este ordenador, que baja las de YouTube en segundos ──
+  const helper = useLocalHelper();
+
+  /** Baja la canción con el programa. false: no está, o esta no es para él; va por el camino de siempre. */
+  const runWithHelper = useCallback(async (id: string, body: SongRequestBody): Promise<boolean> => {
+    if (!(await helper.ready())) return false;
+    const link = parseLink(body.url);
+    let request = body;
+    if (!request.videoId) {
+      if (link.kind === 'youtube' && link.videoId && body.title) request = { ...body, videoId: link.videoId };
+      else if (link.kind === 'soundcloud' || link.kind === 'other') return false;
+      else {
+        const found = await requestSong({ ...body, ayudante: true });
+        if (found.tipo !== 'espera') return false;
+        request = { ...body, title: found.titulo || body.title, thumbnail: body.thumbnail || found.miniatura, videoId: found.videoId, alternatives: found.alternativas };
+      }
+    }
+    const title = request.title || 'audio';
+    patchTask(id, { title, thumbnail: request.thumbnail, request, local: true });
+    for (let attempt = 0; ; attempt++) {
+      const dir = saveDirRef.current;
+      try {
+        const outcome = await helperSong([request.videoId!, ...(request.alternatives || [])], safeName(title), request, !dir,
+          p => patchTask(id, t => ({ progress: Math.max(t.progress, p.progreso) })));
+        if (outcome.tipo === 'espera') {
+          const at = new Date(outcome.hasta).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+          patchTask(id, { status: 'waiting', progress: 0, message: `YouTube pide ir más despacio. Sigue sola a las ${at}` });
+          return true;
+        }
+        if (outcome.blob) await saveLocal(id, outcome.blob, `${safeName(title)}.${request.format || 'mp3'}`);
+        else setSavedTo(prev => ({ ...prev, [id]: 'Descargas' }));
+        patchTask(id, { status: 'completed', progress: 100 });
+        return true;
+      } catch (e) {
+        if (!(e instanceof HelperGone)) throw e;
+        if (attempt >= 2 || !(await helper.recover())) return false;
+      }
+    }
+  }, [helper, patchTask, saveLocal]);
+
   const runTask = useCallback(async (id: string, body: SongRequestBody) => {
     patchTask(id, { status: 'downloading', progress: 5, message: undefined, local: false });
     try {
+      if (await runWithHelper(id, body)) return;
+      patchTask(id, { local: false });
       const outcome = await requestSong(body, p => patchTask(id, t => ({
         progress: Math.max(t.progress, p.progreso),
         title: p.titulo || t.title,
@@ -309,10 +354,10 @@ export function MusicDownloader() {
     } catch (e) {
       patchTask(id, { status: 'error', message: e instanceof Error ? e.message : 'Error en la descarga' });
     }
-  }, [patchTask, saveSong]);
+  }, [patchTask, saveSong, runWithHelper]);
 
   const pump = useCallback(() => {
-    while (runningRef.current.size < CONCURRENCY && queueRef.current.length) {
+    while (runningRef.current.size < (helper.isReady() ? HELPER_AT_ONCE : CONCURRENCY) && queueRef.current.length) {
       const { id, body } = queueRef.current.shift()!;
       runningRef.current.add(id);
       runTask(id, body).finally(() => {
@@ -320,7 +365,7 @@ export function MusicDownloader() {
         pump();
       });
     }
-  }, [runTask]);
+  }, [runTask, helper]);
 
   const enqueue = useCallback((id: string, body: SongRequestBody) => {
     if (runningRef.current.has(id) || queueRef.current.some(q => q.id === id)) return;
@@ -370,6 +415,12 @@ export function MusicDownloader() {
   });
 
   const hasWaiting = waiting.length > 0;
+  const helperReady = helper.state === 'ready';
+  useEffect(() => {
+    if (!helperReady) return;
+    lastCheck.current = 0; // las que esperaban empiezan ya
+    pump();
+  }, [helperReady, pump]);
   useEffect(() => {
     if (!hasWaiting) return;
     let alive = true;
@@ -377,6 +428,11 @@ export function MusicDownloader() {
       if (document.hidden && Date.now() - lastCheck.current < 5 * CHECK_WAITING_MS) return;
       lastCheck.current = Date.now();
       try {
+        if (helperReady) {
+          const status = await helper.look();
+          if (alive && status?.listo && !status.hasta) for (const t of [...waitingRef.current].reverse()) enqueue(t.id, t.request!);
+          return;
+        }
         if (withoutPc.current) return;
         const res = await fetch('/api/tools/ytdl/status', { cache: 'no-store' });
         if (!res.ok || !alive) return;
@@ -388,7 +444,7 @@ export function MusicDownloader() {
     if (Date.now() - lastCheck.current > CHECK_WAITING_MS) check();
     const timer = setInterval(check, CHECK_WAITING_MS);
     return () => { alive = false; clearInterval(timer); };
-  }, [hasWaiting, enqueue]);
+  }, [hasWaiting, enqueue, helperReady, helper]);
 
   // ── Bajar en este ordenador: sin PC del estudio, sin instalar nada y sin gastar Vercel ──
   const recorderRef = useRef<Recorder | null>(null);
@@ -427,9 +483,15 @@ export function MusicDownloader() {
     }
   };
 
-  /** Si ya se sabe que hará falta, el permiso se pide en el mismo clic de «Buscar y Bajar». */
-  const startRecorderIfNeeded = (link: string) => {
-    if (canRecord && platformReady.current === false && !/soundcloud\.com/i.test(link)) startRecorder();
+  /**
+   * En el clic de «Buscar y Bajar». La primera vez en un ordenador del estudio baja el instalador de
+   * EZY Descargas; mientras se abre, la canción va por donde se pueda. En los portales solo se ofrece.
+   */
+  const prepareComputer = (link: string) => {
+    if (/soundcloud\.com/i.test(link) || helper.isReady()) return;
+    if (helper.canInstall && !helper.isOffered()) {
+      if (!window.location.pathname.startsWith('/portal')) helper.install();
+    } else if (helper.state === 'none' && canRecord && platformReady.current === false) startRecorder();
   };
 
   const recordTask = useCallback(async (task: YtdlTask) => {
@@ -472,10 +534,10 @@ export function MusicDownloader() {
 
   const nextToRecord = waiting[0];
   useEffect(() => {
-    if (recorder !== 'on' || recording || !nextToRecord) return;
+    if (recorder !== 'on' || recording || !nextToRecord || helperReady) return;
     setRecording({ id: nextToRecord.id, title: nextToRecord.title });
     recordTask(nextToRecord).finally(() => setRecording(null));
-  }, [recorder, recording, nextToRecord, recordTask]);
+  }, [recorder, recording, nextToRecord, recordTask, helperReady]);
 
   const busy = tasks.some(t => ['waiting', 'queued', 'downloading', 'analysing'].includes(t.status));
   useEffect(() => {
@@ -483,6 +545,21 @@ export function MusicDownloader() {
     const timer = setTimeout(() => recorderRef.current?.close(), IDLE_CLOSE_MS);
     return () => clearTimeout(timer);
   }, [recorder, busy]);
+
+  // Que el ordenador no se suspenda a mitad de una lista larga
+  useEffect(() => {
+    if (!helperReady || !busy || !navigator.wakeLock) return;
+    let lock: WakeLockSentinel | null = null;
+    let over = false;
+    const hold = async () => {
+      if (document.hidden || (lock && !lock.released)) return;
+      lock = await navigator.wakeLock.request('screen').catch(() => null);
+      if (over) lock?.release().catch(() => {});
+    };
+    hold();
+    document.addEventListener('visibilitychange', hold);
+    return () => { over = true; document.removeEventListener('visibilitychange', hold); lock?.release().catch(() => {}); };
+  }, [helperReady, busy]);
 
   useEffect(() => {
     if (!recording) return;
@@ -520,7 +597,7 @@ export function MusicDownloader() {
   };
 
   const handleDownloadFullPlaylist = (tracks: PlaylistTrackItem[]) => {
-    startRecorderIfNeeded(tracks[0]?.url || '');
+    prepareComputer(tracks[0]?.url || '');
     setPlaylistPrompt(null);
     addTracks(tracks.map(t => ({
       url: t.url, title: t.title, thumbnail: t.thumbnail, artist: t.artist, track: t.trackName, seconds: t.seconds,
@@ -549,7 +626,7 @@ export function MusicDownloader() {
     if (!inputUrl) return;
     if (!targetUrlOverride) {
       setUrl('');
-      startRecorderIfNeeded(inputUrl);
+      prepareComputer(inputUrl);
     }
 
     const taskId = newId();
@@ -708,7 +785,10 @@ export function MusicDownloader() {
       case 'downloading':
         if (task.local) return task.progress >= 98 ? 'Convirtiendo...' : `Bajando en este ordenador... ${task.progress.toFixed(0)}%`;
         return `Descargando... ${task.progress.toFixed(0)}%`;
-      case 'waiting': return canRecord ? (recorder !== 'on' ? 'Lista para bajar en este ordenador' : task.id === waiting[0]?.id ? 'La siguiente' : 'En cola') : 'En espera';
+      case 'waiting':
+        if (helperReady) return task.message || 'En espera';
+        if (helper.state !== 'none') return 'Esperando a EZY Descargas';
+        return canRecord ? (recorder !== 'on' ? 'Lista para bajar en este ordenador' : task.id === waiting[0]?.id ? 'La siguiente' : 'En cola') : 'En espera';
       case 'completed':
         return `${savedTo[task.id] ? `Guardado en ${savedTo[task.id]}` : 'Lista'} (${(task.format || audioFormat).toUpperCase()})${task.song?.motor === 'soundcloud' && task.platform !== 'soundcloud' ? ' · misma grabación, desde SoundCloud' : ''}`;
       case 'error': return task.message || 'Error en la descarga';
@@ -1289,9 +1369,41 @@ export function MusicDownloader() {
                 )}
               </div>
             </div>
-          ) : hasWaiting && (
+          ) : helper.state === 'installing' || helper.state === 'preparing' ? (
+            <div className="rounded-xl border border-accent/30 bg-accent/5 p-4 text-sm text-text-secondary space-y-3">
+              {helper.state === 'preparing' ? (
+                <p className="font-bold text-text-primary flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin text-accent" /> Preparando este ordenador... {helper.percent}%</p>
+              ) : (
+                <>
+                  <p className="font-bold text-text-primary">Un último paso, solo esta vez en este ordenador</p>
+                  <ol className="list-decimal pl-5 space-y-1">
+                    <li>{helper.blocked
+                      ? <strong className="text-danger">El navegador tiene bloqueado el permiso. Pulsa el icono a la izquierda de la dirección y activa el acceso a aplicaciones de este dispositivo.</strong>
+                      : 'Si el navegador pide acceder a aplicaciones de este dispositivo, pulsa «Permitir».'}</li>
+                    <li>Abre «{INSTALLER_NAME.replace('.cmd', '')}» en las descargas del navegador y pulsa «Ejecutar» (en Windows 11 puede salir «Más información» y luego «Ejecutar de todas formas»).</li>
+                  </ol>
+                  <p>Las canciones empiezan solas, y a partir de ahora se bajan en segundos sin hacer nada más.</p>
+                  <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-bold">
+                    <button type="button" onClick={helper.install} className="text-accent hover:underline cursor-pointer">Bajar el archivo otra vez</button>
+                    <button type="button" onClick={helper.postpone} className="hover:text-text-primary transition-colors cursor-pointer">Ahora no</button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : hasWaiting && !helperReady && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 flex flex-col sm:flex-row gap-3 sm:items-center text-sm">
-              {canRecord ? (
+              {helper.canInstall ? (
+                <>
+                  <p className="flex-1 text-text-secondary">
+                    <strong className="text-text-primary">Para bajar en segundos, prepara este ordenador una vez.</strong>{' '}
+                    Se baja un archivo pequeño: ábrelo y ya está.
+                    {canRecord && <>{' '}<button type="button" onClick={startRecorder} className="underline hover:text-text-primary cursor-pointer">Sin instalar nada</button>, cada canción tarda lo que dura.</>}
+                  </p>
+                  <Button onClick={helper.install} className="rounded-xl px-5 py-2.5 font-bold shrink-0">
+                    <Download className="w-4 h-4 mr-2" /> Preparar
+                  </Button>
+                </>
+              ) : canRecord ? (
                 <>
                   <p className="flex-1 text-text-secondary">
                     <strong className="text-text-primary">{waiting.length === 1 ? '1 canción se baja' : `${waiting.length} canciones se bajan`} desde este ordenador.</strong>{' '}

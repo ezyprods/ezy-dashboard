@@ -40,6 +40,8 @@ export interface Hooks {
   skipHome?: boolean;
   /** El navegador que la pide la sabe grabar: no hace falta dejársela pedida al PC para cuando se encienda. */
   browserRecords?: boolean;
+  /** La baja el programa de su ordenador (src/lib/localHelper.ts): aquí solo se busca qué vídeo es. */
+  onlyFind?: boolean;
   onProgress?: (percent: number) => void;
 }
 
@@ -194,6 +196,12 @@ export async function getSong(req: SongRequest, options: AudioProcessOptions, ho
 
   const videoIds = req.videoId ? [req.videoId] : (await findSongOnYouTube(song)).slice(0, 3).map((v) => v.videoId);
   if (!videoIds.length) throw new SongError(`No encuentro «${req.title}» en YouTube. Prueba a pegar el enlace del vídeo.`);
+
+  if (hooks.onlyFind) {
+    const found = new WaitingError('pc-apagado', videoIds[0]);
+    found.alternatives = videoIds.slice(1);
+    throw found;
+  }
 
   let failure: unknown = null;
   for (const videoId of videoIds) {

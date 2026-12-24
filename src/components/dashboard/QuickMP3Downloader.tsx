@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, Download, CheckCircle2, AlertCircle } from 'lucide-react';
 import { customAlert } from '@/lib/dialog';
-import { requestSong, saveToDownloads } from '@/lib/songDownload';
+import { helperKnown, helperSong, helperStatus } from '@/lib/localHelper';
+import { requestSong, safeName, saveToDownloads } from '@/lib/songDownload';
 
 export function QuickMP3Downloader() {
   const router = useRouter();
@@ -21,7 +22,17 @@ export function QuickMP3Downloader() {
 
     setStatus('extracting');
     try {
-      const outcome = await requestSong({ url: trimmed });
+      // Con EZY Descargas en este ordenador la baja él, en segundos; el servidor solo dice qué vídeo es
+      const status = helperKnown() ? await helperStatus() : null;
+      const ayudante = !!status?.listo && !status.hasta && !/soundcloud\.com/i.test(trimmed);
+      const outcome = await requestSong({ url: trimmed, ayudante });
+      if (outcome.tipo === 'espera' && ayudante) {
+        const made = await helperSong([outcome.videoId, ...(outcome.alternativas || [])], safeName(outcome.titulo || 'audio'), { url: trimmed }, true);
+        if (made.tipo === 'espera') return openFull(trimmed);
+        setStatus('done');
+        setTimeout(() => { setStatus('idle'); setUrl(''); }, 3000);
+        return;
+      }
       // Si tiene que esperar, sigue en la página del descargador, que la baja sola cuando se pueda
       if (outcome.tipo === 'espera') return openFull(trimmed);
       await saveToDownloads(outcome.song);
