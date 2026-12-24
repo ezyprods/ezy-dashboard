@@ -4,51 +4,35 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, Download, CheckCircle2, AlertCircle } from 'lucide-react';
 import { customAlert } from '@/lib/dialog';
+import { requestSong, saveToDownloads } from '@/lib/songDownload';
 
 export function QuickMP3Downloader() {
   const router = useRouter();
   const [url, setUrl] = useState('');
   const [status, setStatus] = useState<'idle' | 'extracting' | 'done' | 'error'>('idle');
 
-  const isPlaylistUrl = (input: string) => {
-    const lower = input.toLowerCase();
-    return (
-      lower.includes('/playlist/') ||
-      lower.includes('/album/') ||
-      lower.includes('/sets/') ||
-      (lower.includes('youtube.com') && lower.includes('list=') && !lower.includes('watch?v='))
-    );
-  };
+  const openFull = (link: string) => router.push(`/tools/downloader?url=${encodeURIComponent(link)}&autostart=true`);
 
   const handleDownload = async () => {
     const trimmed = url.trim();
     if (!trimmed) return;
-
-    if (isPlaylistUrl(trimmed)) {
-      router.push(`/tools/downloader?url=${encodeURIComponent(trimmed)}&autostart=true`);
-      return;
-    }
+    // Las listas necesitan elegir qué se baja
+    if (/\/playlist[/?]|\/album\/|\/sets\/|[?&]list=/i.test(trimmed)) return openFull(trimmed);
 
     setStatus('extracting');
-
     try {
-      const downloadUrl = `/api/tools/ytdl?url=${encodeURIComponent(trimmed)}`;
-      const a = document.createElement('a');
-      a.href = downloadUrl;
-      a.download = '';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-
+      const outcome = await requestSong({ url: trimmed });
+      // Si tiene que esperar, sigue en la página del descargador, que la baja sola cuando se pueda
+      if (outcome.tipo === 'espera') return openFull(trimmed);
+      await saveToDownloads(outcome.song);
       setStatus('done');
       setTimeout(() => {
         setStatus('idle');
         setUrl('');
       }, 3000);
-    } catch (err: any) {
-      console.error(err);
+    } catch (err) {
       setStatus('error');
-      customAlert(err.message || 'Error al descargar MP3');
+      customAlert(err instanceof Error ? err.message : 'No se pudo descargar la canción');
       setTimeout(() => setStatus('idle'), 3000);
     }
   };
@@ -63,7 +47,7 @@ export function QuickMP3Downloader() {
       router.push('/tools/downloader');
     } else {
       // Caso 3: Si escribo un enlace y le doy al icono, que lo descargue pero abriendo el MP3 Downloader con el enlace puesto en la ventana de MP3 Downloader principal
-      router.push(`/tools/downloader?url=${encodeURIComponent(trimmedUrl)}&autostart=true`);
+      openFull(trimmedUrl);
     }
   };
 
@@ -96,7 +80,7 @@ export function QuickMP3Downloader() {
         <p className="text-[11px] text-text-secondary font-medium mt-0.5 leading-tight">
           {status === 'idle' && (url.trim() ? "Presiona Enter para descargar • Clic en icono para abrir" : "Presiona Enter para descargar MP3")}
           {status === 'extracting' && "Procesando audio..."}
-          {status === 'done' && "¡Descarga iniciada!"}
+          {status === 'done' && "¡Guardada en Descargas!"}
           {status === 'error' && "Error al descargar"}
         </p>
       </div>

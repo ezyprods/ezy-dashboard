@@ -3,27 +3,34 @@ import { getDriveService } from '@/lib/drive';
 import { getCalendarService } from '@/lib/calendarAuth';
 import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
 import { isCronAuthorized } from '@/lib/instagram/secrets';
-import { downloadVerifiedVideo, downloadUrlViaYtdlp } from '../../tools/ytdl/reliable';
-import { getYouTubeVideoId } from '../../tools/ytdl/engines';
+import { cleanDeliveries } from '../../tools/ytdl/deliver';
+import { WaitingError } from '../../tools/ytdl/errors';
+import { homeStatus } from '../../tools/ytdl/home';
+import { downloadVideo, getSong } from '../../tools/ytdl/reliable';
+import { getSpotifyTrack } from '../../tools/ytdl/spotify_playlist';
+import { findSongOnYouTube } from '../../tools/ytdl/youtube';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 /**
- * Comprobación diaria del descargador (cron de Vercel).
+ * Comprobación diaria del descargador (cron de Vercel): baja de verdad una canción de SoundCloud y
+ * una de YouTube, y busca una de Spotify, por el mismo camino que usan el estudio y los portales.
  *
- * Descarga de verdad un vídeo corto y estable de YouTube por el mismo camino que usan
- * el estudio y los portales. Solo avisa cuando deja de funcionar: crea un evento en el
- * Google Calendar del estudio (alerta en el móvil y email de Google) con el motivo y qué
- * hacer. Mientras siga roto no repite el aviso; cuando vuelve a ir, se rearma.
+ * Solo avisa cuando deja de funcionar: crea un evento en el Google Calendar del estudio (alerta en
+ * el móvil y email de Google) con el motivo y qué hacer. Mientras siga roto no repite el aviso;
+ * cuando vuelve a ir, se rearma. Que el PC esté apagado a esa hora es normal; varios días, no.
  *
  * No gasta Fast Origin Transfer: el audio de prueba nunca sale de la función.
  * Estado en Drive: 00_SISTEMA/estado-descargador.json.
  */
 
-// Una canción normal, muy vista y que no va a desaparecer. No usar "Me at the zoo"
-// (jNQXAC9IVRw): YouTube lo bloquea al servidor aunque el resto de canciones bajen bien.
-const TEST_VIDEO_ID = 'dQw4w9WgXcQ';
+// Canciones normales, una distinta cada día. No usar éxitos mundiales (dQw4w9WgXcQ…): YouTube los
+// deja bajar aunque bloquee el resto, y la comprobación decía que todo iba bien estando roto.
+const TEST_VIDEOS = ['4m2536t8BWM', 'ydYrkD4Yrdo', 'milTeheabu0'];
+const TEST_SOUNDCLOUD = 'https://soundcloud.com/forss/flickermood';
+const TEST_SPOTIFY = 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT';
+const MAX_DAYS_OFF = 4;
 const STATE_FILE = 'estado-descargador.json';
 const FOLDER_NAME = '00_SISTEMA';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -34,6 +41,8 @@ interface HealthState {
   checkedAt: string;
   failingSince?: string;
   lastError?: string;
+  /** YouTube estaba limitando en la última comprobación: un día suelto no es una avería. */
+  limited?: boolean;
 }
 
 async function stateFileId(): Promise<string> {
@@ -74,16 +83,8 @@ async function writeState(id: string, state: HealthState) {
 
 /** Lo que hay que hacer, según el motivo del fallo. */
 function advice(error: string): string {
-  if (/PC de casa|confirm you.re not a bot|Sign in to confirm/i.test(error)) {
-    return [
-      'La descarga se hace desde el PC de casa y no está respondiendo.',
-      '',
-      '1. Enciende el PC, comprueba que tiene internet e inicia sesión en Windows.',
-      '2. Si sigue igual, pídele a Claude que revise el programa (scripts/home-downloader.mjs, registro en scripts/home-downloader.log).',
-    ].join('\n');
-  }
-  if (/pide verificación/i.test(error)) {
-    return 'El PC funciona, pero YouTube ha pedido verificación en el vídeo de prueba. Suele pasarse solo; si mañana sigue igual, pídele a Claude que lo revise.';
+  if (/PC del estudio/i.test(error)) {
+    return 'Las canciones de YouTube y Spotify se bajan con el PC del estudio. Enciéndelo e inicia sesión en Windows: lo que esté en espera se bajará solo. Si está encendido, pídele a Claude que mire scripts/home-downloader.log.';
   }
   return 'Pídele a Claude que lo revise con este error.';
 }
@@ -109,62 +110,62 @@ async function notify(error: string) {
   });
 }
 
-async function checkOnce(): Promise<string | null> {
-  try {
-    await downloadVerifiedVideo(TEST_VIDEO_ID, { format: 'mp3', quality: '128' });
-    return null;
-  } catch (err) {
-    return (err as Error)?.message || String(err);
+const problem = async (what: string, test: () => Promise<unknown>): Promise<string | null> => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await test();
+      return null;
+    } catch (err) {
+      if (err instanceof WaitingError) return err.reason;
+      // Un fallo puntual no es una avería
+      if (attempt >= 1) return `${what}: ${(err as Error)?.message || err}`;
+      await new Promise((r) => setTimeout(r, 10_000));
+    }
   }
-}
+};
 
-/** Diagnóstico a mano: `?url=…&motor=nube|cookies|completo` prueba un enlace y no guarda ni avisa de nada. */
-async function diagnose(url: string, motor: string) {
-  if (!/^https:\/\/([a-z]+\.)?(youtube|soundcloud)\.com\//.test(url)) return { ok: false, error: 'Enlace no admitido' };
-  const started = Date.now();
+async function checkAll(): Promise<{ errors: string[]; limited: boolean; pc: boolean }> {
   const options = { format: 'mp3', quality: '320' } as const;
-  try {
-    const videoId = getYouTubeVideoId(url);
-    const audio = motor === 'completo' && videoId
-      ? await downloadVerifiedVideo(videoId, options)
-      : await downloadUrlViaYtdlp(url, options, { useCookies: motor === 'cookies', videoId });
-    return { ok: true, engine: audio.engine, seconds: audio.durationSeconds, bytes: audio.buffer.length, ms: Date.now() - started };
-  } catch (e) {
-    return { ok: false, error: String((e as Error)?.message || e).slice(0, 300), ms: Date.now() - started };
-  }
+  const home = await homeStatus();
+  const results = await Promise.all([
+    problem('SoundCloud', () => getSong({ source: 'soundcloud', url: TEST_SOUNDCLOUD, title: 'Forss - Flickermood' }, options)),
+    problem('Spotify', async () => {
+      const song = await getSpotifyTrack(TEST_SPOTIFY);
+      if (!(await findSongOnYouTube(song)).length) throw new Error('no encuentra la canción de prueba en YouTube');
+    }),
+    home.online ? problem('YouTube', () => downloadVideo(TEST_VIDEOS[new Date().getUTCDate() % TEST_VIDEOS.length], options)) : null,
+  ]);
+  const errors = results.filter((r): r is string => !!r && !['limite', 'trabajando', 'pc-apagado'].includes(r));
+  const daysOff = home.lastSeen ? (Date.now() - home.lastSeen) / 86_400_000 : Infinity;
+  if (daysOff > MAX_DAYS_OFF) errors.push(`El PC del estudio lleva ${Number.isFinite(daysOff) ? `${Math.floor(daysOff)} días` : 'mucho'} sin conectarse`);
+  return { errors, limited: results.includes('limite'), pc: home.online };
 }
 
 export async function GET(request: Request) {
   if (!isCronAuthorized(request)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-  const { searchParams } = new URL(request.url);
-  const testUrl = searchParams.get('url');
-  if (testUrl) return NextResponse.json(await diagnose(testUrl, searchParams.get('motor') || 'nube'));
 
-  // Un fallo puntual no es una avería: se reintenta una vez antes de dar la alarma.
-  let error = await checkOnce();
-  if (error) {
-    await new Promise((r) => setTimeout(r, 20_000));
-    error = await checkOnce();
-  }
+  const [check] = await Promise.all([checkAll(), cleanDeliveries().catch(() => 0)]);
 
   try {
     const id = await stateFileId();
     const previous = await readState(id).catch(() => ({ ok: true } as HealthState));
     const now = new Date().toISOString();
+    if (check.limited && previous.limited) check.errors.push('YouTube lleva más de un día limitando las descargas del PC del estudio');
+    const error = check.errors.join(' | ');
 
     if (!error) {
-      await writeState(id, { ok: true, checkedAt: now });
-      return NextResponse.json({ ok: true, at: now });
+      await writeState(id, { ok: true, checkedAt: now, limited: check.limited });
+      return NextResponse.json({ ok: true, at: now, pc: check.pc, limited: check.limited });
     }
 
     const firstFailure = previous.ok !== false;
     if (firstFailure) await notify(error);
-    await writeState(id, { ok: false, checkedAt: now, failingSince: previous.failingSince || now, lastError: error });
+    await writeState(id, { ok: false, checkedAt: now, failingSince: previous.failingSince || now, lastError: error, limited: check.limited });
     return NextResponse.json({ ok: false, notified: firstFailure, error }, { status: 200 });
   } catch (err) {
     console.error('[api/cron/downloader-health]', err);
-    return NextResponse.json({ ok: !error, error: (err as Error).message }, { status: 500 });
+    return NextResponse.json({ ok: false, error: (err as Error).message }, { status: 500 });
   }
 }

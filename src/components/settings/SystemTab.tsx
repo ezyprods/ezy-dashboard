@@ -95,14 +95,14 @@ export function SystemTab() {
             <p><b className="text-text-primary">{gb(vercel.used)}</b> de {gb(vercel.limit)} en los últimos 30 días.</p>
             <p className="text-xs">
               {vercel.level === 'ok'
-                ? `El descargador se pausa solo a los ${gb(vercel.soft)} y los archivos a los ${gb(vercel.hard)}, para que la web nunca se caiga.`
-                : `${vercel.level === 'soft' ? 'El descargador está en pausa' : 'La reproducción y el descargador están en pausa'}${vercel.reopensOn ? ` hasta el ${new Date(vercel.reopensOn).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}` : ''}.`}
+                ? `Lo que pasa por la web se pausa solo: las herramientas a los ${gb(vercel.soft)} y los archivos a los ${gb(vercel.hard)}, para que nunca se caiga. El descargador de MP3 no gasta: sale de Drive.`
+                : `${vercel.level === 'soft' ? 'Las herramientas que pasan por la web están en pausa' : 'La reproducción de archivos nuevos y esas herramientas están en pausa'}${vercel.reopensOn ? ` hasta el ${new Date(vercel.reopensOn).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}` : ''}.`}
             </p>
           </Card>
         )}
         {system && (
-          <Card title="Descargador de MP3" ok={!!system.downloader?.ok && system.homeOnline} status={!system.homeOnline ? 'PC de casa apagado' : system.downloader?.ok ? 'Funciona' : 'Con problemas'}>
-            <p>PC de casa: <b className="text-text-primary">{system.homeOnline ? 'conectado' : 'sin conexión'}</b></p>
+          <Card title="Descargador de MP3" ok={!!system.downloader?.ok && system.homeOnline} status={!system.homeOnline ? 'PC del estudio apagado' : system.downloader?.ok ? 'Funciona' : 'Con problemas'}>
+            <p>PC del estudio: <b className="text-text-primary">{system.homeOnline ? 'conectado' : 'sin conexión'}</b></p>
             {system.downloader?.checkedAt && <p>Última prueba automática: {formatRelativeTime(system.downloader.checkedAt)}</p>}
             {system.downloader && !system.downloader.ok && system.downloader.error && <p className="text-xs break-words line-clamp-3">{system.downloader.error}</p>}
           </Card>

@@ -1,252 +1,110 @@
-import { NextResponse } from 'next/server';
-import { v4 as uuidv4 } from 'uuid';
-import { tasks, broadcast, completedFileBuffers } from '../state';
-import {
-  getYouTubeVideoId,
-  isSpotifyUrl,
-  searchYouTubeVideoIds,
-  pickBestYouTubeMatch,
-  getSpotifyTrackMetadata,
-} from '../engines';
-import { isUnresolvedSpotifyTitle } from '../spotify_playlist';
-import { AudioProcessOptions } from '../processor';
-import { downloadVerifiedVideo, downloadUrlViaYtdlp } from '../reliable';
-import os from 'os';
-import path from 'path';
-import fs from 'fs';
-
 import { requireStudioOrPortalTool } from '@/lib/routeAuth';
+import { publishCopy, publishDelivery, safeName } from '../deliver';
+import { SongError, WaitingError, isBotCheck, permanentReason } from '../errors';
+import { expandLink, parseLink } from '../links';
+import { cleanVideoTitle } from '../match';
+import type { AudioProcessOptions } from '../processor';
+import { getSong, type SongRequest } from '../reliable';
+import { resolveSoundCloud, songTitle } from '../soundcloud';
+import { getSpotifyTrack, isUnresolvedSpotifyTitle } from '../spotify_playlist';
+import { videoInfo } from '../youtube';
 
-// Critical: Vercel default is 10s. Downloads need up to 5min on Pro plan.
+export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
-export async function POST(req: Request) {
-  const denied = await requireStudioOrPortalTool('downloader');
-  if (denied) return denied;
-  const body = await req.json();
-  const {
-    url,
-    title,
-    thumbnail,
-    platform,
-    resolvedUrl,
-    clientId,
-    taskId: passedTaskId,
-    format = 'mp3',
-    quality = '320',
-    normalize = false,
-    trimSilence = false,
-  } = body;
+const FORMATS = ['mp3', 'wav', 'flac', 'm4a'] as const;
+const QUALITIES = ['320', '256', '192', '128'] as const;
+const text = (v: unknown, max = 400) => (typeof v === 'string' ? v.slice(0, max) : '');
 
-  const taskId = passedTaskId || uuidv4();
-  const task = {
-    id: taskId,
-    clientId: clientId || 'anonymous',
-    url: resolvedUrl || url,
-    title: title || 'Audio',
-    thumbnail,
-    platform,
-    format,
-    quality,
-    status: 'downloading' as const,
-    progress: 0,
-    startTime: Date.now(),
+/** Completa lo que falte de la canción según de dónde venga el enlace. */
+async function describe(body: Record<string, unknown>): Promise<SongRequest & { thumbnail: string }> {
+  const link = await expandLink(parseLink(text(body.url, 2000)));
+  const base = {
+    title: text(body.title), artist: text(body.artist), track: text(body.track),
+    seconds: Number(body.seconds) || null, videoId: /^[\w-]{11}$/.test(text(body.videoId)) ? text(body.videoId) : null,
+    thumbnail: text(body.thumbnail, 1000),
   };
-
-  tasks.set(taskId, task);
-  broadcast({ type: 'update', task });
-
-  try {
-    await processDownload(taskId, { format, quality, normalize, trimSilence });
-    // The title may have been resolved during processing (bulk-pasted Spotify links).
-    return NextResponse.json({ success: true, taskId, title: task.title, thumbnail: task.thumbnail });
-  } catch (error: any) {
-    console.error('[ytdl/process] Fatal error:', error?.message || error);
-    return NextResponse.json(
-      { error: error.message || 'Error en descarga' },
-      { status: 500 }
-    );
+  if (link.kind === 'search') return { ...base, source: 'search', url: '', title: base.title || link.query };
+  if (link.kind === 'youtube') {
+    if (!link.videoId) throw new SongError('Este enlace de YouTube no es de un vídeo.');
+    // Sin título (acceso rápido del inicio): el del vídeo, no su código
+    const info = base.title ? null : await videoInfo(link.videoId);
+    return {
+      ...base, source: 'youtube', url: link.url, videoId: link.videoId,
+      title: base.title || (info ? cleanVideoTitle(info.title, info.author) : `YouTube ${link.videoId}`), thumbnail: base.thumbnail || info?.thumbnail || '',
+    };
   }
-}
-
-async function processDownload(taskId: string, options: AudioProcessOptions) {
-  const task = tasks.get(taskId);
-  if (!task) throw new Error('Task not found');
-
-  try {
-    const downloadsDir = os.tmpdir();
-    const videoIdsToTry: string[] = [];
-
-    const existingVideoId = getYouTubeVideoId(task.url);
-    if (existingVideoId) {
-      videoIdsToTry.push(existingVideoId);
-    }
-
-    // If Spotify or SoundCloud track, resolve candidate YouTube video IDs.
-    // This is the path taken when downloading individual tracks from inside
-    // a Spotify/SoundCloud PLAYLIST (single-track downloads are already
-    // resolved to a specific videoId beforehand by /analyse). It used to
-    // just grab whichever of 3 raw search candidates happened to download
-    // successfully first, with no check that the audio actually matched the
-    // track — the same root cause behind "downloads incorrect audios" for
-    // Spotify links. task.title is "Artist - Track" (set from the playlist
-    // metadata), so split it to verify candidates against the artist too.
-    if (videoIdsToTry.length === 0 && (isSpotifyUrl(task.url) || task.url.includes('soundcloud.com') || !task.url.startsWith('http'))) {
-      // Bulk-pasted Spotify links the analyser ran out of time to resolve
-      // arrive with a placeholder title — fetch the real "Artist - Track" now.
-      if (isSpotifyUrl(task.url) && isUnresolvedSpotifyTitle(task.title)) {
-        const meta = await getSpotifyTrackMetadata(task.url);
-        task.title = meta.fullTitle;
-        task.thumbnail = task.thumbnail || meta.thumbnail;
-        broadcast({ type: 'update', task });
-      }
-
-      const dashIdx = task.title.indexOf(' - ');
-      const expectedArtist = dashIdx > 0 ? task.title.slice(0, dashIdx).trim() : '';
-      const expectedTrack = dashIdx > 0 ? task.title.slice(dashIdx + 3).trim() : task.title;
-      const query = `${task.title} audio`;
-
-      const best = await pickBestYouTubeMatch(query, expectedArtist, expectedTrack);
-      const rawCandidates = await searchYouTubeVideoIds(query, 3);
-
-      // Try the verified best match first, then fall back to the other raw
-      // candidates (in case the best match is unavailable for a technical
-      // reason, e.g. region-locked or removed).
-      const ordered = best ? [best.videoId, ...rawCandidates.filter(id => id !== best.videoId)] : rawCandidates;
-      videoIdsToTry.push(...ordered);
-    }
-
-    // =========================================================================
-    // MULTI-ENGINE ATTEMPTS ACROSS CANDIDATE VIDEO IDS
-    //
-    // Quality strategy:
-    //   PRIMARY   → yt-dlp bestaudio → FFmpeg → MP3
-    //               Downloads native YouTube stream (opus/m4a) and converts
-    //               once. Single generation of lossy encoding = best possible.
-    //   FALLBACK  → SaveTube engine
-    //               External CDN that re-encodes YouTube audio. Results in
-    //               two generations of lossy encoding ("fake 320k") but is
-    //               a useful safety net when yt-dlp is blocked/unavailable.
-    // =========================================================================
-    if (videoIdsToTry.length > 0) {
-      task.status = 'downloading';
-      task.progress = 15;
-      broadcast({ type: 'update', task });
-
-      let lastEngineErr: any = null;
-
-      for (let i = 0; i < videoIdsToTry.length; i++) {
-        const vid = videoIdsToTry[i];
-        try {
-          console.log(`[ytdl/process] [${i + 1}/${videoIdsToTry.length}] videoId=${vid} taskId=${taskId}`);
-          // yt-dlp first, SaveTube as fallback; both verified end to end, so
-          // a song that stops halfway is rejected instead of delivered.
-          const processed = await downloadVerifiedVideo(vid, options, {
-            onProgress: (progress) => {
-              const mapped = Math.min(progress * 0.7 + 15, 85); // map 0-100 → 15-85
-              if (mapped > task.progress) {
-                task.progress = mapped;
-                broadcast({ type: 'update', task });
-              }
-            },
-            onConverting: () => {
-              task.status = 'converting';
-              broadcast({ type: 'update', task });
-            },
-          });
-
-          await saveCompletedTask(taskId, task, processed, downloadsDir);
-          console.log(`[ytdl/process] SUCCESS taskId=${taskId} engine=${processed.engine} format=${processed.format} size=${processed.buffer.length} duration=${processed.durationSeconds.toFixed(1)}s`);
-          return;
-        } catch (err: any) {
-          console.warn(`[ytdl/process] videoId=${vid} failed:`, err?.message || err);
-          lastEngineErr = err;
-        }
-      }
-
-      // A YouTube link already went through yt-dlp and SaveTube: retrying yt-dlp on the
-      // same URL below only repeats the failure and hides the real reason.
-      if (existingVideoId || isSpotifyUrl(task.url) || !task.url.startsWith('http')) {
-        throw new Error(lastEngineErr?.message || 'No se pudo descargar el audio tras intentar múltiples fuentes');
-      }
-    }
-
-    // =========================================================================
-    // FALLBACK: yt-dlp binary for direct media URLs (non-Spotify, non-search)
-    // =========================================================================
-    if (isSpotifyUrl(task.url)) {
-      throw new Error('No se pudo encontrar una fuente de audio disponible para esta pista de Spotify');
-    }
-
-    task.progress = 0;
-    task.status = 'downloading';
-    broadcast({ type: 'update', task });
-
-    let lastErr: Error | null = null;
-    for (const useCookies of [true, false]) {
-      try {
-        const processed = await downloadUrlViaYtdlp(task.url, options, {
-          useCookies,
-          onProgress: (progress) => {
-            if (progress > task.progress) {
-              task.progress = Math.min(progress, 95);
-              broadcast({ type: 'update', task });
-            }
-          },
-          onConverting: () => {
-            task.status = 'converting';
-            broadcast({ type: 'update', task });
-          },
-        });
-        await saveCompletedTask(taskId, task, processed, downloadsDir);
-        return;
-      } catch (err: any) {
-        lastErr = err;
-      }
-    }
-
-    throw new Error(lastErr?.message || 'Todos los métodos de descarga fallaron');
-
-  } catch (err: any) {
-    console.error('[ytdl/process] Download error:', err?.message || err);
-    task.status = 'error';
-    task.error = err.message || 'Error en descarga';
-    broadcast({ type: 'update', task });
-    throw err;
+  if (link.kind === 'spotify') {
+    if (base.track && base.artist && !isUnresolvedSpotifyTitle(base.title)) return { ...base, source: 'spotify', url: link.url };
+    const t = await getSpotifyTrack(link.url);
+    const title = !base.title || isUnresolvedSpotifyTitle(base.title) ? t.title : base.title;
+    return { ...base, source: 'spotify', url: link.url, title, artist: t.artist, track: t.track, seconds: t.seconds, thumbnail: base.thumbnail || t.thumbnail };
   }
+  if (link.kind === 'soundcloud') {
+    const track = (await resolveSoundCloud(link.url))?.track;
+    if (!track) throw new SongError('Esta canción de SoundCloud es privada o ya no existe.');
+    return {
+      ...base, source: 'soundcloud', url: track.url, title: base.title || songTitle(track.artist, track.title),
+      artist: track.artist, track: track.title, seconds: track.seconds, complete: track.complete, thumbnail: base.thumbnail || track.thumbnail,
+    };
+  }
+  return { ...base, source: 'other', url: link.url, title: base.title || 'Audio' };
 }
 
 /**
- * Saves a completed download to disk and registers it in the in-memory store.
+ * Consigue una canción y la deja lista en Drive. Responde con una línea JSON por paso y termina
+ * siempre con una de estas: `listo` (con la dirección), `espera` o `error`. Todo ocurre en esta
+ * petición: no depende de que la siguiente caiga en el mismo servidor.
  */
-async function saveCompletedTask(
-  taskId: string,
-  task: ReturnType<typeof tasks.get> & object,
-  processed: { buffer: Buffer; format: string; mimeType: string; durationSeconds?: number },
-  downloadsDir: string,
-) {
-  const finalExt = processed.format || 'mp3';
-  const expectedFile = path.join(downloadsDir, `${taskId}.${finalExt}`);
-  await fs.promises.writeFile(expectedFile, processed.buffer);
+export async function POST(req: Request) {
+  const denied = await requireStudioOrPortalTool('downloader');
+  if (denied) return denied;
+  const body = await req.json().catch(() => ({})) as Record<string, unknown>;
+  const options: AudioProcessOptions = {
+    format: FORMATS.find((f) => f === body.format) || 'mp3',
+    quality: QUALITIES.find((q) => q === body.quality) || '320',
+    normalize: body.normalize === true,
+    trimSilence: body.trimSilence === true,
+  };
 
-  completedFileBuffers.set(taskId, {
-    buffer: processed.buffer,
-    title: (task as any).title,
-    format: finalExt,
-    mimeType: processed.mimeType,
-    durationSeconds: processed.durationSeconds,
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let open = true;
+      const send = (data: object) => {
+        if (!open) return;
+        try { controller.enqueue(encoder.encode(`${JSON.stringify(data)}\n`)); } catch { open = false; }
+      };
+      // Mantiene viva la conexión mientras el PC trabaja
+      let percent = 5;
+      const progress = (p: number) => { percent = Math.max(percent, Math.min(90, Math.round(p))); };
+      const heartbeat = setInterval(() => send({ tipo: 'progreso', progreso: percent }), 2000);
+      let song: Awaited<ReturnType<typeof describe>> | null = null;
+      try {
+        song = await describe(body);
+        progress(12);
+        send({ tipo: 'progreso', progreso: percent, titulo: song.title, miniatura: song.thumbnail });
+        const result = await getSong(song, options, { onProgress: (p) => progress(12 + p * 0.75) });
+        progress(90);
+        const name = `${safeName(song.title)}.${result.audio?.format || 'mp3'}`;
+        const delivery = result.drive ? await publishCopy(result.drive.id, name) : await publishDelivery(result.audio!.buffer, name, result.audio!.mimeType);
+        const seconds = result.drive?.verifiedSeconds ?? result.audio?.durationSeconds;
+        console.log(`[ytdl] listo «${song.title}» por ${result.engine}, ${seconds?.toFixed(0)} s`);
+        send({ tipo: 'listo', id: delivery.fileId, enlace: delivery.url, nombre: name, titulo: song.title, miniatura: song.thumbnail, segundos: seconds, motor: result.engine });
+      } catch (e) {
+        const raw = e instanceof Error ? e.message : String(e);
+        if (e instanceof WaitingError) {
+          send({ tipo: 'espera', motivo: e.reason, mensaje: raw, videoId: e.videoId, titulo: song?.title, miniatura: song?.thumbnail });
+        } else {
+          console.error('[ytdl/process]', text(body.url), raw);
+          const permanent = e instanceof SongError ? raw : isBotCheck(raw) ? null : permanentReason(raw);
+          send({ tipo: 'error', error: permanent || 'No se pudo descargar esta canción. Inténtalo de nuevo en un momento.', definitivo: !!permanent, detalle: raw.slice(0, 200) });
+        }
+      } finally {
+        clearInterval(heartbeat);
+        if (open) try { controller.close(); } catch {}
+      }
+    },
   });
-
-  (task as any).downloadPath = expectedFile;
-  (task as any).status = 'completed';
-  (task as any).progress = 100;
-  broadcast({ type: 'update', task });
-
-  // Clean up after 10 minutes
-  setTimeout(async () => {
-    try {
-      if (fs.existsSync(expectedFile)) await fs.promises.unlink(expectedFile);
-      completedFileBuffers.delete(taskId);
-    } catch (e) {}
-  }, 10 * 60 * 1000);
+  return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' } });
 }

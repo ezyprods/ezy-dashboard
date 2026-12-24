@@ -13,7 +13,8 @@ import { DRIVE_ROOT_FOLDER_ID } from '@/lib/constants';
  * cuentan), y las rutas que sirven archivos son casi todo el gasto.
  *
  * Al acercarse al límite se apaga lo prescindible antes que la web:
- *  - SOFT: descargador y descargas de stems vía servidor (lo que más gasta y menos falta hace).
+ *  - SOFT: canciones guardadas en una carpeta elegida y stems vía servidor (lo que más gasta y menos
+ *    falta hace). El descargador de MP3 en sí no se para: sus archivos salen de Drive, sin pasar por aquí.
  *  - HARD: todo lo que sirve archivos salvo Instagram. La web, las fichas y el audio
  *    ya guardado en cada dispositivo siguen funcionando.
  * Se reactivan solos cuando los días antiguos salen de la ventana de 30 días.
@@ -186,7 +187,7 @@ export async function originGuard(kind: OriginKind): Promise<NextResponse | null
   const when = status.reopensOn
     ? new Date(status.reopensOn).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })
     : 'dentro de unos días';
-  const what = kind === 'downloader' ? 'El descargador' : kind === 'tools' ? 'Esta herramienta' : 'La reproducción de archivos nuevos';
+  const what = kind === 'downloader' ? 'Guardar canciones en una carpeta elegida' : kind === 'tools' ? 'Esta herramienta' : 'La reproducción de archivos nuevos';
   return NextResponse.json(
     {
       error: `${what} está en pausa hasta el ${when} para no superar el límite gratuito de Vercel. El resto de la plataforma sigue funcionando.`,

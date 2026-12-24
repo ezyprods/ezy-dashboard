@@ -18,6 +18,7 @@
  *     /process when it's downloaded (see buildPastedSpotifyTracks).
  */
 
+import { SongError } from './errors';
 import { getSpotifyAppToken, spotifyGet, type SpotifyUser } from '@/lib/spotify';
 
 export interface SpotifyPlaylistTrack {
@@ -28,6 +29,7 @@ export interface SpotifyPlaylistTrack {
   thumbnail: string;
   url: string;
   duration?: string;
+  seconds?: number | null;
 }
 
 /**
@@ -101,6 +103,7 @@ function buildTrackFromAPI(track: any, fallbackThumb: string, fallbackUrl: strin
     thumbnail: track.album?.images?.[0]?.url || fallbackThumb,
     url: track.id ? `https://open.spotify.com/track/${track.id}` : fallbackUrl,
     duration: track.duration_ms ? formatDuration(track.duration_ms) : undefined,
+    seconds: track.duration_ms ? Math.round(track.duration_ms / 1000) : null,
   };
 }
 
@@ -201,6 +204,7 @@ async function fetchViaEmbed(type: string, id: string, urlStr: string) {
           thumbnail,
           url: trackId ? `https://open.spotify.com/track/${trackId}` : urlStr,
           duration: t.duration ? formatDuration(t.duration) : undefined,
+          seconds: t.duration ? Math.round(t.duration / 1000) : null,
         };
       }
     );
@@ -335,4 +339,54 @@ export function buildPastedSpotifyTracks(ids: string[]): SpotifyPlaylistTrack[] 
     thumbnail: '',
     url: `https://open.spotify.com/track/${id}`,
   }));
+}
+
+export interface SpotifyTrack {
+  artist: string;
+  track: string;
+  title: string;
+  seconds: number | null;
+  thumbnail: string;
+}
+
+const trackInfo = (artist: string, track: string, ms: number | undefined, thumbnail: string): SpotifyTrack => ({
+  artist, track, thumbnail,
+  title: artist && !track.toLowerCase().includes(artist.toLowerCase()) ? `${artist} - ${track}` : track,
+  seconds: ms ? Math.round(ms / 1000) : null,
+});
+
+/** Artista, título y duración de una canción: del reproductor público y, si falla, de la API oficial. */
+export async function getSpotifyTrack(url: string): Promise<SpotifyTrack> {
+  const id = url.match(/track\/([A-Za-z0-9]{22})/)?.[1];
+  if (!id) throw new SongError('Este enlace de Spotify no es de una canción, un álbum ni una lista.');
+
+  // El reproductor responde 429 a ráfagas (al bajar una lista entera): se espera y se repite
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
+    try {
+      const res = await fetch(`https://open.spotify.com/embed/track/${id}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.status === 404) break;
+      if (!res.ok) continue;
+      const json = (await res.text()).match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]+?)<\/script>/)?.[1];
+      const entity = json ? JSON.parse(json).props?.pageProps?.state?.data?.entity : null;
+      const track: string = entity?.title || entity?.name || '';
+      if (!track) break;
+      const artist: string = Array.isArray(entity.artists) ? entity.artists.map((a: { name: string }) => a.name).join(', ') : entity.subtitle || '';
+      return trackInfo(artist, track, Number(entity.duration) || undefined, entity.visualIdentity?.image?.[0]?.url || entity.coverArt?.sources?.[0]?.url || '');
+    } catch (e) {
+      console.warn('[spotify] reproductor:', (e as Error)?.message);
+    }
+  }
+
+  const token = await getSpotifyAppToken().catch(() => null);
+  const res = token ? await spotifyGet(`/tracks/${id}`, token).catch(() => null) : null;
+  if (res?.ok) {
+    const t = await res.json();
+    return trackInfo((t.artists || []).map((a: { name: string }) => a.name).join(', '), t.name, t.duration_ms, t.album?.images?.[0]?.url || '');
+  }
+  if (res?.status === 404) throw new SongError('Esta canción de Spotify no existe o ya no está disponible.');
+  throw new Error('Spotify no responde ahora mismo');
 }

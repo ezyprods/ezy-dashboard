@@ -3,236 +3,217 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { ensureBinaries } from './binaries';
-import { buildCookieArgs } from './cookies';
-import { downloadViaHome, isHomeOnline } from './home';
-import { downloadWithEngines } from './engines';
-import { processAudioBuffer, AudioProcessOptions } from './processor';
-import { assertCompleteAudio, getYouTubeDurationSeconds } from './verify';
+import { SongError, WaitingError, isBotCheck, permanentReason, type WaitReason } from './errors';
+import { downloadViaHome, enqueue, findReady, homeStatus, readHomeAudio, type HomeFile } from './home';
+import { splitTitle, type Song } from './match';
+import { processAudioBuffer, type AudioProcessOptions } from './processor';
+import { findSameSongOnSoundCloud } from './soundcloud';
+import { assertCompleteAudio } from './verify';
+import { findSongOnYouTube, searchVideos, videoInfo, videoUrl } from './youtube';
 
 /**
- * The single way the downloader produces a song. Every engine's output is
- * decoded end to end and compared with the source length before anyone gets
- * it, so a song that stops halfway is never delivered (see verify.ts).
+ * La única forma en que el descargador consigue una canción. Todo archivo se descodifica entero y
+ * se compara con la duración del original antes de entregarlo (verify.ts): nunca sale cortado.
+ *
+ * YouTube:    PC del estudio → servidor → la misma grabación en SoundCloud → en espera.
+ * SoundCloud: servidor → YouTube si allí está protegida o solo hay un fragmento.
+ * Spotify:    no da el audio; se busca la misma canción en YouTube y sigue el mismo camino.
  */
 
 export interface VerifiedAudio {
   buffer: Buffer;
   format: string;
   mimeType: string;
-  /** Real decoded length of the delivered file, in seconds. */
   durationSeconds: number;
-  engine: string;
 }
 
-const YTDLP_TIMEOUT_MS = 150_000;
+export interface SongResult {
+  /** Audio listo en Drive tal cual lo dejó el PC: se entrega sin pasar por el servidor. */
+  drive?: HomeFile;
+  audio?: VerifiedAudio;
+  engine: 'pc' | 'servidor' | 'soundcloud';
+}
 
-const AUDIO_EXTS = ['.mp3', '.m4a', '.webm', '.opus', '.aac', '.ogg', '.wav', '.flac'];
+export interface Hooks {
+  onProgress?: (percent: number) => void;
+}
 
+const HOME_WAIT_MS = 170_000;
+const YTDLP_TIMEOUT_MS = 100_000;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function proxyArgs(): string[] {
-  const proxyUrl = process.env.PROXY_URL || process.env.HTTP_PROXY || process.env.HTTPS_PROXY || process.env.YTDL_PROXY;
-  return proxyUrl ? ['--proxy', proxyUrl] : [];
-}
-
 async function removeByPrefix(prefix: string) {
-  const dir = os.tmpdir();
-  try {
-    const files = await fs.promises.readdir(dir);
-    await Promise.all(
-      files.filter((f) => f.startsWith(prefix)).map((f) => fs.promises.unlink(path.join(dir, f)).catch(() => {}))
-    );
-  } catch {}
+  const files = await fs.promises.readdir(os.tmpdir()).catch(() => [] as string[]);
+  await Promise.all(files.filter((f) => f.startsWith(prefix)).map((f) => fs.promises.unlink(path.join(os.tmpdir(), f)).catch(() => {})));
 }
 
-/**
- * Runs yt-dlp on any URL, then checks the result is complete. Each call uses
- * its own temp prefix and cleans it up, so a half-written file from a failed
- * attempt can never be picked up by a later one.
- */
+/** Baja una dirección con yt-dlp en el propio servidor y comprueba que está entera. */
 export async function downloadUrlViaYtdlp(
   targetUrl: string,
   options: AudioProcessOptions,
-  opts: {
-    useCookies?: boolean;
-    onProgress?: (percent: number) => void;
-    onConverting?: () => void;
-    /** Reference length when the caller already knows it. */
-    expectedSeconds?: number | null;
-    videoId?: string | null;
-  } = {},
+  opts: Hooks & { expectedSeconds?: number | null } = {},
 ): Promise<VerifiedAudio> {
   const { ytdlpPath, ffmpegPath } = await ensureBinaries();
-  const cookieArgs = opts.useCookies === false ? [] : await buildCookieArgs();
   const prefix = `ytdlp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const outputTemplate = path.join(os.tmpdir(), `${prefix}.%(ext)s`);
-  const format = options.format || 'mp3';
-  const quality = options.quality || '320';
-  const nodePath = process.execPath || 'node';
-
   const args = [
-    '--no-warnings',
-    '--no-playlist',
-    '--no-check-certificates',
-    '--geo-bypass',
-    '--js-runtimes',
-    `node:${nodePath}`,
-    ...cookieArgs,
-    // Prefer opus (highest native YT quality) → m4a → any audio-only → best
-    '-f',
-    'bestaudio[ext=opus]/bestaudio[ext=m4a]/bestaudio/best',
-    '--extract-audio',
-    '--audio-format',
-    format,
-    '--audio-quality',
-    quality === '320' ? '0' : `${quality}K`,
-    '--ffmpeg-location',
-    ffmpegPath,
-    '--retries',
-    '10',
-    '--fragment-retries',
-    '10',
-    '--output',
-    outputTemplate,
-    // Source length, printed once the final file exists (does not skip the download).
-    '--print',
-    'after_move:EZYDUR=%(duration)s',
-    '--progress',
-    '--newline',
-    ...proxyArgs(),
-    targetUrl,
+    '--no-warnings', '--no-playlist', '--js-runtimes', `node:${process.execPath}`,
+    // SoundCloud ofrece a veces solo un fragmento de 30 s: nunca vale
+    '-f', 'bestaudio[format_id!*=preview]/best[format_id!*=preview]',
+    '--extract-audio', '--audio-format', 'mp3', '--audio-quality', '0',
+    '--ffmpeg-location', ffmpegPath,
+    '--retries', '5', '--fragment-retries', '10', '--socket-timeout', '20',
+    '--output', path.join(os.tmpdir(), `${prefix}.%(ext)s`),
+    '--print', 'after_move:EZYDUR=%(duration)s',
+    '--progress', '--newline',
+    '--', targetUrl,
   ];
 
   try {
-    let reportedDuration: number | null = null;
+    let reported: number | null = null;
     await new Promise<void>((resolve, reject) => {
       const proc = spawn(ytdlpPath, args);
-      // A stalled download must fail (and fall back) before the 300 s
-      // function limit, not hang until the platform kills the request.
       const killer = setTimeout(() => proc.kill('SIGKILL'), YTDLP_TIMEOUT_MS);
-      proc.on('close', () => clearTimeout(killer));
-      let stderrOut = '';
-      let stdoutTail = '';
+      let stderr = '';
+      let tail = '';
       proc.stdout.on('data', (data: Buffer) => {
-        const output = data.toString();
-        stdoutTail = (stdoutTail + output).slice(-2000);
-        const pm = output.match(/\[download\]\s+(\d+(\.\d+)?)%/);
-        if (pm) opts.onProgress?.(parseFloat(pm[1]));
-        if (output.includes('[ExtractAudio]')) opts.onConverting?.();
-        const dm = stdoutTail.match(/EZYDUR=([\d.]+)/);
-        if (dm) reportedDuration = Number(dm[1]) || null;
+        tail = (tail + data).slice(-2000);
+        const percent = String(data).match(/\[download\]\s+(\d+(\.\d+)?)%/);
+        if (percent) opts.onProgress?.(parseFloat(percent[1]));
+        reported = Number(tail.match(/EZYDUR=([\d.]+)/)?.[1]) || reported;
       });
-      proc.stderr.on('data', (data: Buffer) => {
-        stderrOut += data.toString();
-      });
-      proc.on('close', (code: number | null) => {
+      proc.stderr.on('data', (data: Buffer) => { stderr += data; });
+      proc.on('error', (err) => { clearTimeout(killer); reject(new Error(`yt-dlp no arranca: ${err.message}`)); });
+      proc.on('close', (code) => {
+        clearTimeout(killer);
         if (code === 0) return resolve();
-        const errorLines = stderrOut.split('\n').filter((l) => l.includes('ERROR') || l.includes('error'));
-        reject(new Error(
-          errorLines.length > 0
-            ? errorLines[errorLines.length - 1].trim()
-            : `yt-dlp exited code ${code}: ${stderrOut.slice(-400)}`
-        ));
+        reject(new Error(stderr.split('\n').filter((l) => /error/i.test(l)).pop()?.trim() || `yt-dlp terminó con código ${code}`));
       });
-      proc.on('error', (err: Error) => reject(new Error(`Failed to spawn yt-dlp: ${err.message}`)));
     });
 
-    const files = await fs.promises.readdir(os.tmpdir());
-    const exact = `${prefix}.${format}`;
-    const found = files.includes(exact)
-      ? exact
-      : files.find((f) => f.startsWith(prefix) && AUDIO_EXTS.some((ext) => f.endsWith(ext)));
-    if (!found) throw new Error('yt-dlp: no se generó ningún archivo de audio');
-
-    const raw = await fs.promises.readFile(path.join(os.tmpdir(), found));
-    let expected: number | null = reportedDuration || opts.expectedSeconds || null;
-    if (!expected && opts.videoId) expected = await getYouTubeDurationSeconds(opts.videoId);
-    const rawExt = path.extname(found).slice(1) || format;
-    const measured = await assertCompleteAudio(ffmpegPath, raw, expected, rawExt);
-
-    return await finish(raw, options, ffmpegPath, expected ?? measured.decodedSeconds, measured.decodedSeconds, 'yt-dlp');
+    const raw = await fs.promises.readFile(path.join(os.tmpdir(), `${prefix}.mp3`));
+    // La duración pedida manda sobre la que dice la página: así un fragmento nunca pasa por canción
+    const expected = opts.expectedSeconds || reported;
+    const measured = await assertCompleteAudio(ffmpegPath, raw, expected);
+    return await finish(raw, options, expected ?? measured.decodedSeconds, measured.decodedSeconds);
   } finally {
     await removeByPrefix(prefix);
   }
 }
 
-/** DSP / format conversion, then re-check the delivered file itself. */
-async function finish(
-  raw: Buffer,
-  options: AudioProcessOptions,
-  ffmpegPath: string,
-  expectedSeconds: number,
-  rawSeconds: number,
-  engine: string,
-): Promise<VerifiedAudio> {
+/** Formato y efectos pedidos; si cambian el archivo, se vuelve a comprobar. */
+export async function finish(raw: Buffer, options: AudioProcessOptions, expected: number | null, rawSeconds: number): Promise<VerifiedAudio> {
   const processed = await processAudioBuffer(raw, options);
-  let durationSeconds = rawSeconds;
-  if (processed.buffer !== raw) {
-    // Trimming silence legitimately shortens the song; compare against the
-    // verified raw length minus a generous margin in that case only.
-    const reference = options.trimSilence ? null : expectedSeconds;
-    const m = await assertCompleteAudio(ffmpegPath, processed.buffer, reference, processed.format);
-    durationSeconds = m.decodedSeconds;
-  }
-  return { ...processed, durationSeconds, engine };
+  if (processed.buffer === raw) return { ...processed, durationSeconds: rawSeconds };
+  const { ffmpegPath } = await ensureBinaries();
+  // Quitar silencios acorta la canción a propósito: ahí no hay duración de referencia
+  const m = await assertCompleteAudio(ffmpegPath, processed.buffer, options.trimSilence ? null : expected, processed.format);
+  return { ...processed, durationSeconds: m.decodedSeconds };
 }
 
-/**
- * Downloads one YouTube video as a verified, complete file: the studio PC at
- * home when it is on (YouTube doesn't block it), then yt-dlp and SaveTube here. Throws if no engine
- * produced a complete song — callers must never deliver a partial file.
- */
-export async function downloadVerifiedVideo(
-  videoId: string,
-  options: AudioProcessOptions,
-  hooks: { onProgress?: (percent: number) => void; onConverting?: () => void } = {},
-): Promise<VerifiedAudio> {
-  const errors: string[] = [];
-  const homeOnline = await isHomeOnline();
-  if (homeOnline) {
+const isPlain = (o: AudioProcessOptions) => (o.format || 'mp3') === 'mp3' && (o.quality || '320') === '320' && !o.normalize && !o.trimSilence;
+
+async function fromHome(file: HomeFile, options: AudioProcessOptions): Promise<SongResult> {
+  if (file.verifiedSeconds && isPlain(options)) return { drive: file, engine: 'pc' };
+  const buffer = await readHomeAudio(file.id);
+  const { ffmpegPath } = await ensureBinaries();
+  const measured = await assertCompleteAudio(ffmpegPath, buffer, file.expectedSeconds);
+  return { audio: await finish(buffer, options, file.expectedSeconds, measured.decodedSeconds), engine: 'pc' };
+}
+
+/** Un vídeo de YouTube. Lanza WaitingError si ahora no se puede y SongError si no se va a poder nunca. */
+export async function downloadVideo(videoId: string, options: AudioProcessOptions, hooks: Hooks = {}): Promise<SongResult> {
+  const ready = await findReady(videoId);
+  if (ready) return fromHome(ready, options);
+
+  const home = await homeStatus();
+  let reason: WaitReason = home.online ? 'limite' : 'pc-apagado';
+  let homeFailed = false; // falló por algo que no se arregla esperando
+  if (home.online && !home.limitedUntil) {
     try {
-      hooks.onProgress?.(30);
-      const home = await downloadViaHome(videoId);
-      hooks.onConverting?.();
-      const { ffmpegPath } = await ensureBinaries();
-      const expected = home.expectedSeconds || (await getYouTubeDurationSeconds(videoId));
-      const measured = await assertCompleteAudio(ffmpegPath, home.buffer, expected);
-      return await finish(home.buffer, options, ffmpegPath, expected ?? measured.decodedSeconds, measured.decodedSeconds, 'home');
+      const file = await downloadViaHome(videoId, HOME_WAIT_MS, (ms) => hooks.onProgress?.(Math.min(85, 15 + ms / 400)));
+      return await fromHome(file, options);
     } catch (e) {
-      errors.push(`PC de casa: ${errMsg(e)}`);
-      console.warn(`[ytdl/reliable] home failed for ${videoId}:`, errMsg(e));
+      if (e instanceof SongError) throw e;
+      if (e instanceof WaitingError) {
+        if (e.reason === 'trabajando') throw e;
+        reason = e.reason;
+      } else homeFailed = true;
+      console.warn(`[ytdl] PC del estudio, ${videoId}:`, errMsg(e));
     }
   }
 
   try {
-    return await downloadUrlViaYtdlp(`https://www.youtube.com/watch?v=${videoId}`, options, {
-      videoId,
-      onProgress: hooks.onProgress,
-      onConverting: hooks.onConverting,
-    });
+    return { audio: await downloadUrlViaYtdlp(videoUrl(videoId), options, hooks), engine: 'servidor' };
   } catch (e) {
-    errors.push(`yt-dlp: ${errMsg(e)}`);
-    console.warn(`[ytdl/reliable] yt-dlp failed for ${videoId}:`, errMsg(e));
+    const message = errMsg(e);
+    console.warn(`[ytdl] servidor, ${videoId}:`, message);
+    const permanent = isBotCheck(message) ? null : permanentReason(message);
+    if (permanent) throw new SongError(permanent);
+    if (homeFailed && !isBotCheck(message)) throw e;
+  }
+  await enqueue(videoId);
+  throw new WaitingError(reason, videoId);
+}
+
+export interface SongRequest {
+  source: 'youtube' | 'spotify' | 'soundcloud' | 'search' | 'other';
+  url: string;
+  title: string;
+  artist?: string;
+  track?: string;
+  seconds?: number | null;
+  /** Vídeo ya elegido (enlace de YouTube, o el de un intento anterior). */
+  videoId?: string | null;
+  /** SoundCloud: false si allí solo hay un fragmento o está protegida. */
+  complete?: boolean;
+}
+
+async function videoLength(videoId: string, title: string): Promise<number | null> {
+  return (await searchVideos(title)).find((v) => v.videoId === videoId)?.seconds ?? null;
+}
+
+export async function getSong(req: SongRequest, options: AudioProcessOptions, hooks: Hooks = {}): Promise<SongResult> {
+  const named = req.track ? { artist: req.artist || '', track: req.track } : splitTitle(req.title);
+  const song: Song = { ...named, seconds: req.seconds || null };
+
+  if (req.source === 'other') return { audio: await downloadUrlViaYtdlp(req.url, options, hooks), engine: 'servidor' };
+
+  if (req.source === 'soundcloud' && req.complete !== false && !req.videoId) {
+    try {
+      return { audio: await downloadUrlViaYtdlp(req.url, options, { ...hooks, expectedSeconds: song.seconds }), engine: 'soundcloud' };
+    } catch (e) {
+      console.warn(`[ytdl] SoundCloud, ${req.url}:`, errMsg(e));
+    }
   }
 
-  try {
-    const { ffmpegPath } = await ensureBinaries();
-    // downloadWithEngines only returns files it has already verified.
-    const result = await downloadWithEngines(videoId, (status, progress) => {
-      if (status === 'downloading') hooks.onProgress?.(progress);
-    });
-    hooks.onConverting?.();
-    return await finish(result.buffer, options, ffmpegPath, result.expectedSeconds ?? result.decodedSeconds, result.decodedSeconds, result.engine);
-  } catch (e) {
-    errors.push(`SaveTube: ${errMsg(e)}`);
-    console.warn(`[ytdl/reliable] SaveTube failed for ${videoId}:`, errMsg(e));
+  const videoIds = req.videoId ? [req.videoId] : (await findSongOnYouTube(song)).slice(0, 3).map((v) => v.videoId);
+  if (!videoIds.length) throw new SongError(`No encuentro «${req.title}» en YouTube. Prueba a pegar el enlace del vídeo.`);
+
+  let failure: unknown = null;
+  for (const videoId of videoIds) {
+    try {
+      return await downloadVideo(videoId, options, hooks);
+    } catch (e) {
+      failure = e;
+      if (!(e instanceof SongError)) break; // si YouTube no deja ahora, tampoco dejará con otro vídeo
+    }
   }
 
-  if (errors.some((e) => /confirm you.re not a bot|Sign in to confirm/i.test(e))) {
-    // Datacenter IPs (Vercel) get this; the home PC is the way around needing cookies.
-    throw new Error(homeOnline
-      ? 'YouTube pide verificación para este vídeo y ahora no deja descargarlo. Prueba más tarde o busca otra subida de la misma canción.'
-      : 'El PC de casa está apagado o sin internet, y YouTube bloquea la descarga desde el servidor. Enciéndelo y pulsa Reintentar.');
+  // YouTube no deja ahora: si la misma grabación está entera en SoundCloud, vale igual
+  if (req.source !== 'soundcloud' && !(failure instanceof WaitingError && failure.reason === 'trabajando')) {
+    try {
+      const videoId = videoIds[0];
+      const info = req.source === 'youtube' && !song.artist ? await videoInfo(videoId) : null;
+      const wanted: Song = {
+        artist: song.artist || info?.author.replace(/ - topic$/i, '') || '',
+        track: song.track,
+        seconds: song.seconds ?? await videoLength(videoId, req.title),
+      };
+      const same = await findSameSongOnSoundCloud(wanted);
+      if (same) return { audio: await downloadUrlViaYtdlp(same.url, options, { ...hooks, expectedSeconds: same.seconds }), engine: 'soundcloud' };
+    } catch (e) {
+      console.warn(`[ytdl] alternativa en SoundCloud, «${req.title}»:`, errMsg(e));
+    }
   }
-  throw new Error(`No se pudo obtener el audio completo (${errors.join(' | ')})`);
+  throw failure;
 }

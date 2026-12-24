@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Loader2,
   Download,
@@ -28,32 +28,43 @@ import {
   TriangleAlert,
   FolderOpen,
   RotateCcw,
+  Clock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
+import { DefinitiveError, isExpired, requestSong, saveToDownloads, type ReadySong, type SongRequestBody } from '@/lib/songDownload';
 
 interface YtdlTask {
   id: string;
-  clientId?: string;
   url: string;
-  resolvedUrl?: string;
   title: string;
   thumbnail?: string;
   platform?: string;
   format?: string;
   quality?: string;
-  status: 'analysing' | 'downloading' | 'converting' | 'completed' | 'error';
+  status: 'analysing' | 'queued' | 'downloading' | 'waiting' | 'completed' | 'error';
   progress: number;
-  error?: string;
+  /** Motivo del fallo o de la espera. */
+  message?: string;
   startTime: number;
+  request?: SongRequestBody;
+  song?: ReadySong;
 }
+
+/** Canciones en espera, guardadas en este navegador para seguir con ellas al volver a abrir la página. */
+const WAITING_KEY = 'ezy-descargas-en-espera';
+const WAITING_MAX_MS = 7 * 86_400_000;
+const CHECK_WAITING_MS = 60_000;
+const CONCURRENCY = 2;
 
 interface PlaylistTrackItem {
   videoId: string;
   url: string;
   title: string;
   thumbnail: string;
-  duration?: string;
+  artist?: string;
+  trackName?: string;
+  seconds?: number | null;
 }
 
 interface PlaylistPromptData {
@@ -74,7 +85,6 @@ interface PlaylistPromptData {
     isTruncated?: boolean;
     limitReason?: 'connect' | 'not_owner' | null;
   };
-  originalTaskId?: string;
 }
 
 interface SpotifyStatus {
@@ -99,17 +109,20 @@ interface CustomConfirmData {
   title: string;
   thumbnail?: string;
   platform: string;
+  artist?: string;
+  track?: string;
+  seconds?: number | null;
 }
 
+const newId = () => Math.random().toString(36).substring(2, 15);
+
 export function MusicDownloader() {
-  const [clientId] = useState(() => Math.random().toString(36).substring(2, 15));
   const [url, setUrl] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [tasks, setTasks] = useState<YtdlTask[]>([]);
   const [playlistPrompt, setPlaylistPrompt] = useState<PlaylistPromptData | null>(null);
   const [customConfirm, setCustomConfirm] = useState<CustomConfirmData | null>(null);
   const [customTitleInput, setCustomTitleInput] = useState('');
-  const [isAnalysingCustom, setIsAnalysingCustom] = useState(false);
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
 
   // Settings state (matching yt-to-mp3-local capabilities)
@@ -118,8 +131,6 @@ export function MusicDownloader() {
   const [namingMode, setNamingMode] = useState<'auto' | 'custom'>('auto');
   const [normalizeVolume, setNormalizeVolume] = useState(false);
   const [trimSilence, setTrimSilence] = useState(false);
-
-  const downloadedRef = useRef<Set<string>>(new Set());
 
   // Spotify account connection (needed to read full playlists & Liked Songs)
   const [spotify, setSpotify] = useState<SpotifyStatus | null>(null);
@@ -168,59 +179,9 @@ export function MusicDownloader() {
     }
   };
 
-  // Listen to SSE events for cross-tab or server-driven updates.
-  // The stream is only kept open while something is in progress (plus once on
-  // mount to restore the list): an always-open stream held a Vercel Function
-  // busy for as long as this page stayed open, and the browser reconnects it
-  // forever, which ate into the free plan's compute and memory allowance.
-  const hasActiveTasks = tasks.some(t => t.status === 'analysing' || t.status === 'downloading' || t.status === 'converting');
-  const [needsInitialSync, setNeedsInitialSync] = useState(true);
-  useEffect(() => {
-    if (!hasActiveTasks && !needsInitialSync) return;
-    let eventSource: EventSource | null = null;
-    try {
-      eventSource = new EventSource('/api/tools/ytdl/events');
-      // Unreachable stream: stop retrying unless a download is in progress
-      eventSource.onerror = () => setNeedsInitialSync(false);
-      
-      eventSource.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === 'init') setNeedsInitialSync(false);
-          if (data.type === 'init' && Array.isArray(data.tasks)) {
-            setTasks(prev => {
-              const activeLocal = prev.filter(t => t.status === 'analysing' || t.status === 'downloading' || t.status === 'converting');
-              const serverTaskIds = new Set(data.tasks.map((t: YtdlTask) => t.id));
-              const merged = [...data.tasks];
-              for (const local of activeLocal) {
-                if (!serverTaskIds.has(local.id)) {
-                  merged.push(local);
-                }
-              }
-              return merged.sort((a: YtdlTask, b: YtdlTask) => b.startTime - a.startTime);
-            });
-          } else if (data.type === 'update' && data.task) {
-            setTasks(prev => {
-              const index = prev.findIndex(t => t.id === data.task.id);
-              if (index === -1) return [data.task, ...prev];
-              const newTasks = [...prev];
-              newTasks[index] = data.task;
-              return newTasks;
-            });
-          }
-        } catch (e) {}
-      };
-    } catch (e) {}
-
-    return () => {
-      if (eventSource) eventSource.close();
-    };
-  }, [hasActiveTasks, needsInitialSync]);
-
-  // Ids whose file could not be saved even after retries (shown with a retry button).
-  const [failedFiles, setFailedFiles] = useState<Set<string>>(new Set());
-
-  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+  const patchTask = useCallback((id: string, change: Partial<YtdlTask> | ((t: YtdlTask) => Partial<YtdlTask>)) => {
+    setTasks(prev => prev.map(t => t.id === id ? { ...t, ...(typeof change === 'function' ? change(t) : change) } : t));
+  }, []);
 
   // Optional destination folder (File System Access API, Chrome/Edge only). It
   // lives only in memory on purpose: reloading the page drops it and files go
@@ -229,6 +190,7 @@ export function MusicDownloader() {
   const [canPickFolder, setCanPickFolder] = useState(false);
   const [saveDir, setSaveDir] = useState<FileSystemDirectoryHandle | null>(null);
   const saveDirRef = useRef<FileSystemDirectoryHandle | null>(null);
+  const lastCheck = useRef(0);
   // Where each task's file ended up, for the status line.
   const [savedTo, setSavedTo] = useState<Record<string, string>>({});
 
@@ -273,91 +235,123 @@ export function MusicDownloader() {
     await writable.close();
   };
 
-  const saveToDownloads = (name: string, blob: Blob) => {
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = objectUrl;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-  };
-
-  // Fetches the file ourselves (with retries) and saves it from a blob. A plain
-  // <a href> download is handed to the browser's download manager, which gives up
-  // with "El sitio no estaba disponible" on any transient network/server hiccup
-  // and never retries — the cause of random failed tracks in big batches.
-  const saveFile = async (taskId: string, targetUrl: string, title: string, format: string): Promise<boolean> => {
-    const downloadUrl = `/api/tools/ytdl/file?taskId=${taskId}&url=${encodeURIComponent(targetUrl)}&title=${encodeURIComponent(title)}&format=${format}`;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        // Sin carpeta elegida, la canción baja directa de Drive (no gasta Vercel)
-        const dir = saveDirRef.current;
-        const res = await fetch(dir ? downloadUrl : `${downloadUrl}&direct=1`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        if (!dir && res.headers.get('Content-Type')?.includes('application/json')) {
-          const { url } = await res.json();
-          const a = document.createElement('a');
-          a.href = url;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          setSavedTo(prev => ({ ...prev, [taskId]: 'Descargas' }));
-          // Dos navegaciones seguidas se anulan entre sí en lotes grandes
-          await sleep(800);
-          return true;
+  /** Guarda la canción ya preparada en la carpeta elegida o, si no hay, en Descargas. */
+  const saveSong = useCallback(async (taskId: string, song: ReadySong) => {
+    const dir = saveDirRef.current;
+    if (dir) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch(`/api/tools/ytdl/file?id=${song.id}`);
+          if (res.status === 503) break; // límite de Vercel: a Descargas, que sale directa de Drive
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const expected = Number(res.headers.get('Content-Length') || 0);
+          if (blob.size < 1024 || (expected && blob.size !== expected)) throw new Error('Archivo incompleto');
+          await writeToDir(dir, song.nombre, blob);
+          setSavedTo(prev => ({ ...prev, [taskId]: dir.name }));
+          return;
+        } catch {
+          await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
         }
-        const blob = await res.blob();
-        const expected = Number(res.headers.get('Content-Length') || 0);
-        if (blob.size < 1024 || (expected && blob.size !== expected)) {
-          throw new Error('Archivo incompleto');
-        }
-        const name = `${title.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim() || 'audio'}.${format}`;
-        if (dir) {
-          try {
-            await writeToDir(dir, name, blob);
-            setSavedTo(prev => ({ ...prev, [taskId]: dir.name }));
-            return true;
-          } catch (e) {
-            // Folder gone or permission revoked: don't lose the song.
-            toast.error(`No se pudo guardar en "${dir.name}". Se ha guardado en Descargas.`, { id: 'save-dir-fallback' });
-          }
-        }
-        saveToDownloads(name, blob);
-        setSavedTo(prev => ({ ...prev, [taskId]: 'Descargas' }));
-        return true;
-      } catch (e) {
-        await sleep(1000 * (attempt + 1));
       }
+      toast.error(`No se pudo guardar en "${dir.name}". Se ha guardado en Descargas.`, { id: 'save-dir-fallback' });
     }
-    return false;
+    await saveToDownloads(song);
+    setSavedTo(prev => ({ ...prev, [taskId]: 'Descargas' }));
+  }, []);
+
+  // ── Cola: todas las canciones pasan por aquí, de dos en dos ──
+  const queueRef = useRef<{ id: string; body: SongRequestBody }[]>([]);
+  const runningRef = useRef(new Set<string>());
+
+  const runTask = useCallback(async (id: string, body: SongRequestBody) => {
+    patchTask(id, { status: 'downloading', progress: 5, message: undefined });
+    try {
+      const outcome = await requestSong(body, p => patchTask(id, t => ({
+        progress: Math.max(t.progress, p.progreso),
+        title: p.titulo || t.title,
+        thumbnail: t.thumbnail || p.miniatura,
+      })));
+      if (outcome.tipo === 'espera') {
+        patchTask(id, t => ({
+          status: 'waiting',
+          message: outcome.mensaje,
+          request: { ...body, title: outcome.titulo || t.title, thumbnail: t.thumbnail || outcome.miniatura, videoId: outcome.videoId },
+        }));
+        return;
+      }
+      patchTask(id, { status: 'completed', progress: 100, title: outcome.song.titulo, song: outcome.song });
+      await saveSong(id, outcome.song);
+    } catch (e) {
+      patchTask(id, { status: 'error', message: e instanceof Error ? e.message : 'Error en la descarga' });
+    }
+  }, [patchTask, saveSong]);
+
+  const pump = useCallback(() => {
+    while (runningRef.current.size < CONCURRENCY && queueRef.current.length) {
+      const { id, body } = queueRef.current.shift()!;
+      runningRef.current.add(id);
+      runTask(id, body).finally(() => {
+        runningRef.current.delete(id);
+        pump();
+      });
+    }
+  }, [runTask]);
+
+  const enqueue = useCallback((id: string, body: SongRequestBody) => {
+    if (runningRef.current.has(id) || queueRef.current.some(q => q.id === id)) return;
+    patchTask(id, { status: 'queued', request: body, message: undefined });
+    queueRef.current.push({ id, body });
+    pump();
+  }, [patchTask, pump]);
+
+  const removeTask = (id: string) => {
+    queueRef.current = queueRef.current.filter(q => q.id !== id);
+    setTasks(prev => prev.filter(t => t.id !== id));
   };
 
-  const triggerDownload = async (taskId: string, targetUrl: string, title: string, format = 'mp3', force = false) => {
-    if (!force && downloadedRef.current.has(taskId)) return;
-    downloadedRef.current.add(taskId);
-    setFailedFiles(prev => {
-      if (!prev.has(taskId)) return prev;
-      const next = new Set(prev);
-      next.delete(taskId);
-      return next;
-    });
-
-    const ok = await saveFile(taskId, targetUrl, title, format);
-    if (!ok) {
-      setFailedFiles(prev => new Set(prev).add(taskId));
-    }
-  };
-
-  // Auto-download listener for tasks completed via SSE
+  // ── Canciones en espera (PC del estudio apagado o YouTube limitando) ──
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
-    tasks.forEach(task => {
-      if (task.status === 'completed' && task.clientId === clientId && !downloadedRef.current.has(task.id)) {
-        triggerDownload(task.id, task.resolvedUrl || task.url, task.title, task.format || audioFormat);
-      }
-    });
-  }, [tasks, clientId, audioFormat]);
+    try {
+      const saved: YtdlTask[] = JSON.parse(localStorage.getItem(WAITING_KEY) || '[]');
+      const alive = saved.filter(t => t?.id && t.request && Date.now() - t.startTime < WAITING_MAX_MS);
+      if (alive.length) setTasks(prev => [...prev, ...alive.filter(t => !prev.some(p => p.id === t.id))]);
+    } catch {}
+    setRestored(true);
+  }, []);
+
+  const waiting = tasks.filter(t => t.status === 'waiting');
+  const waitingRef = useRef(waiting);
+  useEffect(() => {
+    waitingRef.current = waiting;
+    if (!restored) return;
+    try {
+      // También las que están reintentándose: si se cierra la página a medias, no se pierden
+      const pending = tasks.filter(t => t.request?.videoId && ['waiting', 'queued', 'downloading'].includes(t.status));
+      if (pending.length) localStorage.setItem(WAITING_KEY, JSON.stringify(pending.map(t => ({ ...t, status: 'waiting', progress: 0 }))));
+      else localStorage.removeItem(WAITING_KEY);
+    } catch {}
+  });
+
+  const hasWaiting = waiting.length > 0;
+  useEffect(() => {
+    if (!hasWaiting) return;
+    let alive = true;
+    const check = async () => {
+      if (document.hidden && Date.now() - lastCheck.current < 5 * CHECK_WAITING_MS) return;
+      lastCheck.current = Date.now();
+      try {
+        const res = await fetch('/api/tools/ytdl/status', { cache: 'no-store' });
+        if (!res.ok || !alive) return;
+        const { online, limitedUntil } = await res.json();
+        if (online && !limitedUntil) for (const t of [...waitingRef.current].reverse()) enqueue(t.id, t.request!);
+      } catch {}
+    };
+    if (Date.now() - lastCheck.current > CHECK_WAITING_MS) check();
+    const timer = setInterval(check, CHECK_WAITING_MS);
+    return () => { alive = false; clearInterval(timer); };
+  }, [hasWaiting, enqueue]);
 
   const handlePasteClipboard = async () => {
     try {
@@ -373,361 +367,87 @@ export function MusicDownloader() {
     }
   };
 
-  const processSingleTrackDownload = async (track: {
-    url: string;
-    resolvedUrl?: string;
-    title: string;
-    thumbnail?: string;
-    platform?: string;
-    existingTaskId?: string;
-    format?: string;
-    quality?: string;
-  }) => {
-    const taskId = track.existingTaskId || Math.random().toString(36).substring(2, 15);
-    const selectedFormat = track.format || audioFormat;
-    const selectedQuality = track.quality || audioQuality;
+  const options = () => ({ format: audioFormat, quality: audioQuality, normalize: normalizeVolume, trimSilence });
 
-    if (!track.existingTaskId) {
-      const initialTask: YtdlTask = {
-        id: taskId,
-        clientId,
-        url: track.url,
-        resolvedUrl: track.resolvedUrl || track.url,
-        title: track.title,
-        thumbnail: track.thumbnail,
-        platform: track.platform || 'youtube',
-        format: selectedFormat,
-        quality: selectedQuality,
-        status: 'downloading',
-        progress: 15,
-        startTime: Date.now(),
-      };
-      setTasks(prev => [initialTask, ...prev]);
-    } else {
-      setTasks(prev => prev.map(t => t.id === taskId ? {
-        ...t,
-        title: track.title,
-        thumbnail: track.thumbnail,
-        platform: track.platform || 'youtube',
-        resolvedUrl: track.resolvedUrl || track.url,
-        format: selectedFormat,
-        quality: selectedQuality,
-        status: 'downloading',
-        progress: 25,
-      } : t));
-    }
+  type TrackInput = { url: string; title: string; thumbnail?: string; platform?: string; artist?: string; track?: string; seconds?: number | null };
 
-    try {
-      // Transient failures (YouTube throttling, dropped connection) are common in
-      // big batches, so retry the whole resolve+download a few times.
-      let data: any = null;
-      let lastError = 'Error en descarga';
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const res = await fetch('/api/tools/ytdl/process', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              url: track.url,
-              resolvedUrl: track.resolvedUrl,
-              title: track.title,
-              thumbnail: track.thumbnail,
-              platform: track.platform,
-              clientId,
-              taskId,
-              format: selectedFormat,
-              quality: selectedQuality,
-              normalize: normalizeVolume,
-              trimSilence: trimSilence,
-            }),
-          });
-          const body = await res.json();
-          if (!res.ok) throw new Error(body.error || 'Error en descarga');
-          data = body;
-          break;
-        } catch (e: any) {
-          lastError = e?.message || lastError;
-          if (attempt < 2) await sleep(2000 * (attempt + 1));
-        }
-      }
-      if (!data) throw new Error(lastError);
-
-      // Bulk-pasted Spotify tracks only get their real title during processing.
-      const finalTitle: string = data.title || track.title;
-      setTasks(prev => prev.map(t => t.id === taskId ? {
-        ...t,
-        title: finalTitle,
-        thumbnail: t.thumbnail || data.thumbnail,
-        status: 'completed',
-        progress: 100,
-        format: selectedFormat,
-      } : t));
-
-      await triggerDownload(taskId, track.resolvedUrl || track.url, finalTitle, selectedFormat);
-
-    } catch (err: any) {
-      setTasks(prev => prev.map(t => t.id === taskId ? {
-        ...t,
-        status: 'error',
-        error: err.message || 'Error en descarga'
-      } : t));
-    }
+  /** Añade canciones a la lista y a la cola, en orden. */
+  const addTracks = (tracks: TrackInput[]) => {
+    const items = tracks.map(t => ({ id: newId(), track: t, body: { ...options(), url: t.url, title: t.title, thumbnail: t.thumbnail, artist: t.artist, track: t.track, seconds: t.seconds } }));
+    setTasks(prev => [...items.map(({ id, track, body }): YtdlTask => ({
+      id, url: track.url, title: track.title, thumbnail: track.thumbnail, platform: track.platform,
+      format: body.format, quality: body.quality, status: 'queued', progress: 0, startTime: Date.now(), request: body,
+    })), ...prev]);
+    for (const { id, body } of items) enqueue(id, body);
   };
 
-  const handleDownloadFullPlaylist = async (tracks: PlaylistTrackItem[], originalTaskId?: string) => {
-    if (originalTaskId) {
-      setTasks(prev => prev.filter(t => t.id !== originalTaskId));
-    }
+  const handleDownloadFullPlaylist = (tracks: PlaylistTrackItem[]) => {
     setPlaylistPrompt(null);
+    addTracks(tracks.map(t => ({
+      url: t.url, title: t.title, thumbnail: t.thumbnail, artist: t.artist, track: t.trackName, seconds: t.seconds,
+      platform: t.url.includes('spotify') ? 'spotify' : t.url.includes('soundcloud') ? 'soundcloud' : 'youtube',
+    })));
+  };
 
-    // Create task entries for all tracks so the user sees all items in the UI immediately
-    const preparedTracks = tracks.map((tr) => {
-      const taskId = Math.random().toString(36).substring(2, 15);
-      const detectedPlatform = tr.url.includes('spotify')
-        ? 'spotify'
-        : tr.url.includes('soundcloud')
-        ? 'soundcloud'
-        : 'youtube';
-
-      return {
-        taskId,
-        url: tr.url,
-        resolvedUrl: tr.url,
-        title: tr.title,
-        thumbnail: tr.thumbnail,
-        platform: detectedPlatform,
-      };
-    });
-
-    const initialTasks: YtdlTask[] = preparedTracks.map((item) => ({
-      id: item.taskId,
-      clientId,
-      url: item.url,
-      resolvedUrl: item.resolvedUrl,
-      title: item.title,
-      thumbnail: item.thumbnail,
-      platform: item.platform,
-      format: audioFormat,
-      quality: audioQuality,
-      status: 'downloading' as const,
-      progress: 5,
-      startTime: Date.now(),
-    }));
-
-    setTasks(prev => [...initialTasks, ...prev]);
-
-    // Concurrency worker queue (max 2 parallel downloads to maintain optimal CDN speed & avoid timeouts)
-    const CONCURRENCY = 2;
-    let nextIndex = 0;
-
-    const runWorker = async () => {
-      while (nextIndex < preparedTracks.length) {
-        const item = preparedTracks[nextIndex++];
-        try {
-          await processSingleTrackDownload({
-            url: item.url,
-            resolvedUrl: item.resolvedUrl,
-            title: item.title,
-            thumbnail: item.thumbnail,
-            platform: item.platform,
-            existingTaskId: item.taskId,
-            format: audioFormat,
-            quality: audioQuality,
-          });
-        } catch (e) {}
+  const analyse = async (inputUrl: string) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await fetch('/api/tools/ytdl/analyse', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: inputUrl }) });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data) return data;
+        const message = data?.error === 'unauthorized' ? 'Tu sesión ha caducado. Recarga la página y vuelve a entrar.' : data?.error || 'No se pudo leer el enlace. Inténtalo de nuevo.';
+        if (res.status < 500 || attempt >= 2) throw new DefinitiveError(message);
+      } catch (e) {
+        if (e instanceof DefinitiveError) throw e;
+        if (attempt >= 2) throw new Error('No hay conexión con la plataforma. Comprueba tu internet.');
       }
-    };
-
-    const workers = [];
-    for (let w = 0; w < Math.min(CONCURRENCY, preparedTracks.length); w++) {
-      workers.push(runWorker());
+      await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
     }
   };
 
   const handleSubmit = async (targetUrlOverride?: string) => {
     const inputUrl = (targetUrlOverride || url).trim();
     if (!inputUrl) return;
+    if (!targetUrlOverride) setUrl('');
 
-    if (!targetUrlOverride) {
-      setUrl('');
-    }
-    setErrorMsg('');
-
-    const taskId = Math.random().toString(36).substring(2, 15);
-    const initialTask: YtdlTask = {
-      id: taskId,
-      clientId,
-      url: inputUrl,
-      title: 'Analizando enlace...',
-      status: 'analysing',
-      progress: 0,
-      startTime: Date.now(),
-      format: audioFormat,
-      quality: audioQuality,
-    };
-
-    setTasks(prev => [initialTask, ...prev]);
+    const taskId = newId();
+    setTasks(prev => [{
+      id: taskId, url: inputUrl, title: 'Analizando enlace...', status: 'analysing', progress: 0,
+      startTime: Date.now(), format: audioFormat, quality: audioQuality,
+    }, ...prev]);
 
     try {
-      const analyseRes = await fetch('/api/tools/ytdl/analyse', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: inputUrl }),
-      });
+      const meta = await analyse(inputUrl);
 
-      if (!analyseRes.ok) {
-        const errData = await analyseRes.json();
-        throw new Error(errData.error || 'Error al analizar el enlace');
-      }
-
-      const meta = await analyseRes.json();
-
-      // Case 1: Pure playlist (Spotify, YouTube, SoundCloud)
-      const isPurePlaylist = Boolean(
-        (meta.isPlaylist && meta.playlist) ||
-        (meta.isPlaylist && Array.isArray(meta.tracks) && meta.tracks.length > 0)
-      );
-
-      if (isPurePlaylist) {
-        const pl = meta.playlist || {
-          id: meta.playlistId || 'playlist',
-          title: meta.title || 'Lista de Reproducción',
-          trackCount: meta.trackCount || meta.tracks?.length || 0,
-          thumbnail: meta.thumbnail,
-          tracks: meta.tracks || [],
-        };
-        setTasks(prev => prev.filter(t => t.id !== taskId));
-        setPlaylistPrompt({
-          type: 'pure_playlist',
-          playlist: {
-            id: pl.id,
-            title: pl.title,
-            trackCount: pl.trackCount,
-            thumbnail: pl.thumbnail,
-            tracks: pl.tracks || [],
-            isTruncated: pl.isTruncated,
-            limitReason: pl.limitReason,
-          },
-          originalTaskId: taskId,
-        });
+      // Una lista, o una canción que pertenece a una lista: se pregunta qué bajar
+      if (meta.playlist) {
+        removeTask(taskId);
+        setPlaylistPrompt({ type: meta.isPlaylistWithVideo ? 'video_with_playlist' : 'pure_playlist', singleVideo: meta.singleVideo, playlist: meta.playlist });
         return;
       }
 
-      // Case 2: Video inside a playlist (YouTube video with list=)
-      const isVideoWithPlaylist = Boolean(
-        (meta.isPlaylistWithVideo && meta.playlist && meta.singleVideo) ||
-        (meta.hasPlaylistContext && meta.playlistInfo)
-      );
-
-      if (isVideoWithPlaylist) {
-        const pl = meta.playlist || meta.playlistInfo;
-        const sv = meta.singleVideo || {
-          title: meta.title,
-          thumbnail: meta.thumbnail,
-          resolvedUrl: meta.resolvedUrl,
-          platform: meta.platform || 'youtube',
-        };
-        setTasks(prev => prev.filter(t => t.id !== taskId));
-        setPlaylistPrompt({
-          type: 'video_with_playlist',
-          singleVideo: {
-            title: sv.title,
-            thumbnail: sv.thumbnail,
-            resolvedUrl: sv.resolvedUrl,
-            platform: sv.platform || 'youtube',
-          },
-          playlist: {
-            id: pl.id,
-            title: pl.title,
-            trackCount: pl.trackCount,
-            thumbnail: pl.thumbnail,
-            tracks: pl.tracks || [],
-          },
-          originalTaskId: taskId,
-        });
-        return;
-      }
-
-      // Case 3: Custom Naming Mode enabled by user
+      const songUrl = meta.resolvedUrl || inputUrl;
+      const details = { title: meta.title || '', thumbnail: meta.thumbnail, platform: meta.platform || 'youtube', artist: meta.artist, track: meta.track, seconds: meta.seconds };
       if (namingMode === 'custom') {
-        setTasks(prev => prev.filter(t => t.id !== taskId));
-        setCustomTitleInput(meta.title || '');
-        setCustomConfirm({
-          url: inputUrl,
-          resolvedUrl: meta.resolvedUrl || inputUrl,
-          title: meta.title || '',
-          thumbnail: meta.thumbnail,
-          platform: meta.platform || 'youtube',
-        });
+        removeTask(taskId);
+        setCustomTitleInput(details.title);
+        setCustomConfirm({ url: songUrl, resolvedUrl: songUrl, ...details });
         return;
       }
 
-      // Case 4: Standard single track download (Automatic Mode)
-      setTasks(prev => prev.map(t => t.id === taskId ? {
-        ...t,
-        title: meta.title || t.title,
-        thumbnail: meta.thumbnail,
-        platform: meta.platform,
-        resolvedUrl: meta.resolvedUrl,
-        status: 'downloading',
-        progress: 10,
-      } : t));
-
-      const processRes = await fetch('/api/tools/ytdl/process', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: inputUrl,
-          resolvedUrl: meta.resolvedUrl,
-          title: meta.title,
-          thumbnail: meta.thumbnail,
-          platform: meta.platform,
-          clientId,
-          taskId,
-          format: audioFormat,
-          quality: audioQuality,
-          normalize: normalizeVolume,
-          trimSilence: trimSilence,
-        }),
-      });
-
-      if (!processRes.ok) {
-        const data = await processRes.json();
-        throw new Error(data.error || 'Error al iniciar descarga');
-      }
-
-      setTasks(prev => prev.map(t => t.id === taskId ? {
-        ...t,
-        status: 'completed',
-        progress: 100,
-      } : t));
-
-      triggerDownload(taskId, meta.resolvedUrl || inputUrl, meta.title || 'audio', audioFormat);
-
-    } catch (err: any) {
-      setTasks(prev => prev.map(t => t.id === taskId ? {
-        ...t,
-        status: 'error',
-        error: err.message || 'Error en descarga'
-      } : t));
+      patchTask(taskId, { title: details.title || inputUrl, thumbnail: details.thumbnail, platform: details.platform });
+      const { title, thumbnail, artist, track, seconds } = details;
+      enqueue(taskId, { ...options(), url: songUrl, title, thumbnail, artist, track, seconds });
+    } catch (e) {
+      patchTask(taskId, { status: 'error', title: inputUrl, message: e instanceof Error ? e.message : 'No se pudo leer el enlace.' });
     }
   };
 
-  const handleCustomConfirmDownload = async () => {
+  const handleCustomConfirmDownload = () => {
     if (!customConfirm) return;
     const item = customConfirm;
-    const finalTitle = customTitleInput.trim() || item.title;
     setCustomConfirm(null);
-
-    await processSingleTrackDownload({
-      url: item.url,
-      resolvedUrl: item.resolvedUrl,
-      title: finalTitle,
-      thumbnail: item.thumbnail,
-      platform: item.platform,
-      format: audioFormat,
-      quality: audioQuality,
-    });
+    addTracks([{ ...item, title: customTitleInput.trim() || item.title }]);
   };
 
   // Handle auto-start or initial URL passed via query parameters (e.g. from Dashboard quick downloader)
@@ -792,36 +512,44 @@ export function MusicDownloader() {
     }
   };
 
+  const retry = (task: YtdlTask) => {
+    if (task.request) return enqueue(task.id, task.request);
+    removeTask(task.id);
+    handleSubmit(task.url);
+  };
+
   const getStatusIcon = (task: YtdlTask) => {
-    switch(task.status) {
+    switch (task.status) {
+      case 'queued': return <Clock className="w-5 h-5 text-text-secondary" />;
       case 'downloading': return <Download className="w-5 h-5 text-blue-500 animate-pulse" />;
-      case 'converting': return <RefreshCw className="w-5 h-5 text-purple-500 animate-spin" />;
+      case 'waiting':
+        return (
+          <button type="button" title="Quitar de la espera" onClick={() => removeTask(task.id)} className="p-1.5 hover:bg-surface-elevated rounded-lg text-text-secondary transition-colors cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        );
       case 'completed':
         return (
           <button
             type="button"
-            title={failedFiles.has(task.id) ? 'La descarga falló, reintentar' : `Bajar ${(task.format || 'mp3').toUpperCase()}`}
-            className={`p-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 font-bold text-xs ${failedFiles.has(task.id) ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500'}`}
+            title={`Bajar ${(task.format || 'mp3').toUpperCase()} otra vez`}
+            className="p-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 font-bold text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500"
             onClick={(e) => {
               e.stopPropagation();
-              triggerDownload(task.id, task.resolvedUrl || task.url, task.title, task.format || audioFormat, true);
+              if (task.song && !isExpired(task.song)) saveSong(task.id, task.song);
+              else retry(task);
             }}
           >
-            {failedFiles.has(task.id)
-              ? <><RefreshCw className="w-4 h-4" /> Reintentar guardado</>
-              : <><CheckCircle2 className="w-4 h-4" /> Bajar {(task.format || 'mp3').toUpperCase()}</>}
+            <CheckCircle2 className="w-4 h-4" /> Bajar {(task.format || 'mp3').toUpperCase()}
           </button>
         );
-      case 'error': 
+      case 'error':
         return (
           <button
             type="button"
             title="Reintentar descarga"
             className="p-1.5 hover:bg-accent/10 rounded-lg text-accent transition-colors flex items-center gap-1 text-xs font-bold cursor-pointer"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleSubmit(task.url);
-            }}
+            onClick={(e) => { e.stopPropagation(); retry(task); }}
           >
             <RefreshCw className="w-3.5 h-3.5" /> Reintentar
           </button>
@@ -831,27 +559,13 @@ export function MusicDownloader() {
   };
 
   const getStatusText = (task: YtdlTask) => {
-    const fmt = (task.format || audioFormat).toUpperCase();
-    switch(task.status) {
+    switch (task.status) {
+      case 'queued': return 'En cola';
       case 'downloading': return `Descargando... ${task.progress.toFixed(0)}%`;
-      case 'converting': return `Procesando ${fmt} (${task.quality || audioQuality}k)...`;
-      case 'completed': return `Guardado en ${savedTo[task.id] || 'Descargas'} (${fmt})`;
-      case 'error': {
-        const err = task.error || 'Error en la descarga';
-        if (err.includes('Hacer pública') || err.includes('Añadir a mi perfil') || err.includes('Asegúrate de que sea pública')) {
-          return err;
-        }
-        if (err.includes('not found') || err.includes('unavailable') || err.includes('404')) {
-          return 'Audio no encontrado o no disponible.';
-        }
-        if (err.includes('login_required')) {
-          return 'Este contenido requiere inicio de sesión.';
-        }
-        if (err.includes('Todos los motores')) {
-          return 'Error al descargar. Reintenta en unos segundos.';
-        }
-        return err;
-      }
+      case 'waiting': return task.message || 'En espera. Se bajará sola.';
+      case 'completed':
+        return `${savedTo[task.id] ? `Guardado en ${savedTo[task.id]}` : 'Lista'} (${(task.format || audioFormat).toUpperCase()})${task.song?.motor === 'soundcloud' && task.platform !== 'soundcloud' ? ' · misma grabación, desde SoundCloud' : ''}`;
+      case 'error': return task.message || 'Error en la descarga';
       default: return 'Analizando...';
     }
   };
@@ -1294,15 +1008,7 @@ export function MusicDownloader() {
                   onClick={() => {
                     const sv = playlistPrompt.singleVideo!;
                     setPlaylistPrompt(null);
-                    processSingleTrackDownload({
-                      url: sv.resolvedUrl,
-                      resolvedUrl: sv.resolvedUrl,
-                      title: sv.title,
-                      thumbnail: sv.thumbnail,
-                      platform: sv.platform,
-                      format: audioFormat,
-                      quality: audioQuality,
-                    });
+                    addTracks([{ url: sv.resolvedUrl, title: sv.title, thumbnail: sv.thumbnail, platform: sv.platform }]);
                   }}
                   className="w-full text-left p-4 rounded-xl border-2 border-accent/40 bg-accent/5 hover:bg-accent/10 hover:border-accent transition-all flex items-center gap-4 group cursor-pointer"
                 >
@@ -1320,7 +1026,7 @@ export function MusicDownloader() {
                 {/* Opción B: Toda la lista de reproducción */}
                 <button
                   type="button"
-                  onClick={() => handleDownloadFullPlaylist(playlistPrompt.playlist.tracks, playlistPrompt.originalTaskId)}
+                  onClick={() => handleDownloadFullPlaylist(playlistPrompt.playlist.tracks)}
                   className="w-full text-left p-4 rounded-xl border border-border/80 bg-surface-elevated/40 hover:bg-surface-elevated hover:border-border transition-all flex items-center gap-4 group cursor-pointer"
                 >
                   <div className="w-10 h-10 rounded-lg bg-surface-elevated flex items-center justify-center shrink-0 text-text-secondary group-hover:scale-105 transition-transform">
@@ -1387,7 +1093,7 @@ export function MusicDownloader() {
 
                 <div className="flex gap-3">
                   <Button
-                    onClick={() => handleDownloadFullPlaylist(playlistPrompt.playlist.tracks, playlistPrompt.originalTaskId)}
+                    onClick={() => handleDownloadFullPlaylist(playlistPrompt.playlist.tracks)}
                     className="flex-1 py-3 font-bold rounded-xl"
                   >
                     <Download className="w-4 h-4 mr-2" /> Descargar {playlistPrompt.playlist.trackCount} canciones
@@ -1412,14 +1118,14 @@ export function MusicDownloader() {
           <div className="flex items-center justify-between mb-2 px-1">
             <h3 className="text-lg font-bold text-text-primary">Centro de Descargas</h3>
             <span className="text-sm font-medium text-text-secondary bg-surface-elevated px-3 py-1 rounded-full">
-              {tasks.filter(t => t.status === 'downloading' || t.status === 'converting' || t.status === 'analysing').length} activas
+              {tasks.filter(t => ['queued', 'downloading', 'analysing'].includes(t.status)).length} activas{hasWaiting && ` · ${waiting.length} en espera`}
             </span>
           </div>
           
           {tasks.map(task => (
             <div key={task.id} className="glass bg-surface/50 p-3 sm:p-4 rounded-xl flex items-center gap-4 border border-border/50 relative overflow-hidden transition-all duration-300">
               {/* Barra de progreso de fondo */}
-              {(task.status === 'downloading' || task.status === 'converting' || task.status === 'completed') && (
+              {(task.status === 'downloading' || task.status === 'completed') && (
                 <div 
                   className={`absolute left-0 top-0 bottom-0 opacity-10 transition-all duration-300 ${task.status === 'completed' ? 'bg-emerald-500 w-full' : 'bg-accent'}`}
                   style={{ width: task.status !== 'completed' ? `${task.progress}%` : undefined }}
@@ -1442,7 +1148,7 @@ export function MusicDownloader() {
                     {task.format || audioFormat}
                   </span>
                   <span className="text-text-secondary/50">•</span>
-                  <span className={`${task.status === 'error' ? 'text-danger' : (task.status === 'completed' ? 'text-emerald-500' : 'text-accent')}`}>
+                  <span className={`${task.status === 'error' ? 'text-danger' : (task.status === 'completed' ? 'text-emerald-500' : task.status === 'waiting' ? 'text-amber-500' : 'text-accent')}`}>
                     {getStatusText(task)}
                   </span>
                 </div>

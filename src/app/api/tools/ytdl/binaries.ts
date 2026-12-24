@@ -1,60 +1,36 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import https from 'https';
 import zlib from 'zlib';
+import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 
 const YTDLP_LINUX_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux';
 const FFMPEG_LINUX_GZ_URL = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64.gz';
 
-const CACHE_STAMP = '20260825_v4';
+const CACHE_STAMP = '20261224_v5';
 
-function downloadFile(url: string, dest: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
-      if (res.statusCode === 301 || res.statusCode === 302) {
-        return downloadFile(res.headers.location!, dest).then(resolve).catch(reject);
-      }
-      if (res.statusCode !== 200) {
-        return reject(new Error(`Failed to download binary: HTTP ${res.statusCode}`));
-      }
-      const file = fs.createWriteStream(dest);
-      res.pipe(file);
-      file.on('finish', () => {
-        file.close();
-        resolve(dest);
-      });
-      file.on('error', (err) => {
-        fs.unlink(dest, () => reject(err));
-      });
-      res.on('error', (err) => {
-        file.destroy();
-        fs.unlink(dest, () => reject(err));
-      });
-    }).on('error', reject);
-  });
-}
-
-function downloadAndGunzip(url: string, dest: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
-      if (res.statusCode === 301 || res.statusCode === 302) {
-        return downloadAndGunzip(res.headers.location!, dest).then(resolve).catch(reject);
-      }
-      if (res.statusCode !== 200) {
-        return reject(new Error(`Failed to download FFmpeg: HTTP ${res.statusCode}`));
-      }
-      const gunzip = zlib.createGunzip();
-      const out = fs.createWriteStream(dest);
-      res.pipe(gunzip).pipe(out);
-      out.on('finish', () => {
-        out.close();
-        resolve(dest);
-      });
-      gunzip.on('error', reject);
-      out.on('error', reject);
-    }).on('error', reject);
-  });
+/**
+ * Descarga a un nombre provisional y lo renombra al terminar: si la función se corta a medias,
+ * nunca queda un programa incompleto que rompa las siguientes descargas de esa instancia.
+ */
+async function fetchBinary(url: string, dest: string, gunzip = false): Promise<void> {
+  const partial = `${dest}.${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const body = Readable.fromWeb(res.body as import('stream/web').ReadableStream);
+      const out = fs.createWriteStream(partial, { mode: 0o755 });
+      await (gunzip ? pipeline(body, zlib.createGunzip(), out) : pipeline(body, out));
+      await fs.promises.rename(partial, dest);
+      return;
+    } catch (e) {
+      await fs.promises.unlink(partial).catch(() => {});
+      if (attempt >= 2) throw new Error(`No se pudo preparar ${path.basename(dest)}: ${(e as Error)?.message}`);
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    }
+  }
 }
 
 let cachedYtdlpPath: string | null = null;
@@ -81,8 +57,7 @@ export async function ensureBinaries(): Promise<{ ytdlpPath: string; ffmpegPath:
       const tmpYtdlp = path.join(tmpDir, `yt-dlp-${CACHE_STAMP}`);
       if (!fs.existsSync(tmpYtdlp) || fs.statSync(tmpYtdlp).size < 1000000) {
         console.log('[ytdl/binaries] Downloading latest yt-dlp Linux binary...');
-        await downloadFile(YTDLP_LINUX_URL, tmpYtdlp);
-        fs.chmodSync(tmpYtdlp, '755');
+        await fetchBinary(YTDLP_LINUX_URL, tmpYtdlp);
       }
       ytdlpPath = tmpYtdlp;
     }
@@ -105,11 +80,10 @@ export async function ensureBinaries(): Promise<{ ytdlpPath: string; ffmpegPath:
         } catch {}
       }
     } else {
-      const tmpFfmpeg = path.join(tmpDir, 'ffmpeg_bin');
+      const tmpFfmpeg = path.join(tmpDir, `ffmpeg-${CACHE_STAMP}`);
       if (!fs.existsSync(tmpFfmpeg) || fs.statSync(tmpFfmpeg).size < 10000000) {
         console.log('[ytdl/binaries] Downloading and decompressing Linux FFmpeg static binary...');
-        await downloadAndGunzip(FFMPEG_LINUX_GZ_URL, tmpFfmpeg);
-        fs.chmodSync(tmpFfmpeg, '755');
+        await fetchBinary(FFMPEG_LINUX_GZ_URL, tmpFfmpeg, true);
       }
       ffmpegPath = tmpFfmpeg;
     }

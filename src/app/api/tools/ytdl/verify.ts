@@ -6,12 +6,10 @@ import path from 'path';
 /**
  * Completeness check for every downloaded song.
  *
- * Why this exists: SaveTube (the fallback engine) sometimes hands out a file
- * that is still being converted. Its Cloudflare CDN then caches that partial
- * file for 30 days, so the song plays fine and suddenly stops at a "random"
- * point (measured: a 944 s video served as exactly 8 MiB = 524 s, while the
- * uncached origin had the full 15.1 MB). The file is a perfectly valid MP3,
- * just short, so nothing else in the pipeline noticed.
+ * Why this exists: a source can hand out a file that is cut short (a former
+ * engine served a 944 s video as exactly 524 s). It is a perfectly valid MP3,
+ * just short, so the song plays fine and suddenly stops, and nothing else in
+ * the pipeline notices.
  *
  * The only reliable test is to decode the whole file and compare the real
  * playable length with the length YouTube reports for the same video.
@@ -67,7 +65,7 @@ export async function measureAudioBuffer(ffmpegPath: string, buffer: Buffer, ext
  * tens of seconds or minutes.
  */
 export function allowedShortfall(expectedSeconds: number): number {
-  return Math.max(2.5, expectedSeconds * 0.01);
+  return Math.min(expectedSeconds * 0.5, Math.max(2.5, expectedSeconds * 0.01));
 }
 
 export class IncompleteAudioError extends Error {
@@ -100,7 +98,7 @@ export async function assertCompleteAudio(
     throw new Error(`Archivo de audio vacío (${buffer?.length || 0} bytes)`);
   }
   const m = await measureAudioBuffer(ffmpegPath, buffer, ext);
-  if (m.decodedSeconds < 5) {
+  if (m.decodedSeconds < (expectedSeconds ? 0.3 : 5)) {
     throw new IncompleteAudioError(m.decodedSeconds, expectedSeconds || 0);
   }
   if (expectedSeconds && expectedSeconds > 0) {
@@ -109,28 +107,4 @@ export async function assertCompleteAudio(
     }
   }
   return m;
-}
-
-/**
- * Length of a YouTube video in seconds, read from the public watch page.
- * Used when an engine doesn't report it. Returns null when unknown.
- */
-export async function getYouTubeDurationSeconds(videoId: string): Promise<number | null> {
-  try {
-    const res = await fetch(`https://www.youtube.com/watch?v=${videoId}&hl=en`, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) return null;
-    const html = await res.text();
-    const m = html.match(/"lengthSeconds":"(\d+)"/) || html.match(/itemprop="duration" content="PT(\d+)M(\d+)S"/);
-    if (!m) return null;
-    const secs = m.length === 3 ? Number(m[1]) * 60 + Number(m[2]) : Number(m[1]);
-    return secs > 0 ? secs : null;
-  } catch {
-    return null;
-  }
 }

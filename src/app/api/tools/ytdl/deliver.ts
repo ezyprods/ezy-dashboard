@@ -3,71 +3,91 @@ import { getDriveService } from '@/lib/drive';
 import { queueFolder } from './home';
 
 /**
- * Entrega directa desde Drive: el navegador baja la canción de Google y por Vercel
- * solo pasa la dirección (no gasta Fast Origin Transfer).
+ * Entrega desde Drive: el navegador baja la canción de Google y por Vercel solo pasa la
+ * dirección, así que no gasta Fast Origin Transfer.
  *
- * Solo vale como descarga (navegación). Con fetch() el navegador la rechaza, así
- * que para guardar en una carpeta elegida se sigue enviando por el servidor.
- * Los archivos van a 00_SISTEMA/descargas-casa, con enlace público imposible de
- * adivinar, y se borran al día siguiente.
+ * Solo vale como descarga (navegación): con fetch() el navegador la rechaza, y por eso guardar en
+ * una carpeta elegida pasa por /file. Los archivos van a la cola del PC del estudio, con enlace
+ * público imposible de adivinar, y se borran al día siguiente.
  */
 
 const shared = { supportsAllDrives: true };
 const DAY_MS = 86_400_000;
 
-const directUrl = (id: string) => `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
-
-async function listDeliveries(folder: string, extra: string) {
-  const res = await getDriveService().files.list({
-    q: `'${folder}' in parents and trashed = false and ${extra}`,
-    fields: 'files(id, createdTime)',
-    pageSize: 50,
-    supportsAllDrives: true,
-    includeItemsFromAllDrives: true,
-  });
-  return res.data.files || [];
+export interface Delivery {
+  fileId: string;
+  url: string;
 }
 
-/** Dirección de una entrega ya publicada con esta clave, si la hay. */
-export async function findDelivery(key: string): Promise<string | null> {
-  try {
-    const folder = await queueFolder();
-    if (!folder || !/^[\w-]{4,60}$/.test(key)) return null;
-    const [file] = await listDeliveries(folder, `properties has { key='delivery' and value='${key}' }`);
-    return file?.id ? directUrl(file.id) : null;
-  } catch {
-    return null;
-  }
+export const safeName = (title: string) => title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180) || 'audio';
+
+async function folderOrFail(): Promise<string> {
+  const folder = await queueFolder();
+  if (!folder) throw new Error('Falta la carpeta de descargas en Drive');
+  return folder;
 }
 
-/** Sube la canción a Drive y devuelve su dirección; null si no se puede (se envía por el servidor). */
-export async function publishDelivery(buffer: Buffer, fileName: string, mimeType: string, key?: string | null): Promise<string | null> {
-  try {
-    const folder = await queueFolder();
-    if (!folder) return null;
-    const drive = getDriveService();
+async function share(fileId: string): Promise<Delivery> {
+  await getDriveService().permissions.create({ fileId, requestBody: { role: 'reader', type: 'anyone' }, ...shared });
+  return { fileId, url: `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t` };
+}
 
-    // Limpieza por si el PC de casa lleva días apagado
-    const before = new Date(Date.now() - DAY_MS).toISOString();
-    for (const old of await listDeliveries(folder, `properties has { key='kind' and value='entrega' } and createdTime < '${before}'`)) {
-      await drive.files.delete({ fileId: old.id!, ...shared }).catch(() => {});
+/** Sube la canción a Drive y devuelve su dirección. */
+export async function publishDelivery(buffer: Buffer, fileName: string, mimeType: string): Promise<Delivery> {
+  const parents = [await folderOrFail()];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const created = await getDriveService().files.create({
+        requestBody: { name: fileName, parents, properties: { kind: 'entrega' } },
+        media: { mimeType, body: Readable.from(buffer) },
+        fields: 'id',
+        ...shared,
+      });
+      return await share(created.data.id!);
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
     }
-
-    const created = await drive.files.create({
-      requestBody: {
-        name: fileName,
-        parents: [folder],
-        properties: { kind: 'entrega', ...(key && /^[\w-]{4,60}$/.test(key) ? { delivery: key } : {}) },
-      },
-      media: { mimeType, body: Readable.from(buffer) },
-      fields: 'id',
-      ...shared,
-    });
-    const id = created.data.id!;
-    await drive.permissions.create({ fileId: id, requestBody: { role: 'reader', type: 'anyone' }, ...shared });
-    return directUrl(id);
-  } catch (e) {
-    console.warn('[ytdl/deliver] sin entrega directa:', (e as Error)?.message || e);
-    return null;
   }
+}
+
+/** Lo mismo con un audio que ya está en Drive: se copia allí, sin pasar por el servidor. */
+export async function publishCopy(sourceId: string, fileName: string): Promise<Delivery> {
+  const parents = [await folderOrFail()];
+  const copy = await getDriveService().files.copy({
+    fileId: sourceId,
+    requestBody: { name: fileName, parents, properties: { kind: 'entrega', videoId: null as unknown as string } },
+    fields: 'id',
+    ...shared,
+  });
+  return share(copy.data.id!);
+}
+
+/** Archivo de una entrega para enviarlo por el servidor; null si no lo es o ya se ha borrado. */
+export async function readDelivery(fileId: string): Promise<{ stream: Readable; name: string; mimeType: string; size: number } | null> {
+  if (!/^[\w-]{10,80}$/.test(fileId)) return null;
+  const drive = getDriveService();
+  try {
+    const { data } = await drive.files.get({ fileId, fields: 'name, mimeType, size, parents, properties, trashed', ...shared });
+    if (data.trashed || data.properties?.kind !== 'entrega' || !data.parents?.includes(await folderOrFail())) return null;
+    const res = await drive.files.get({ fileId, alt: 'media', ...shared }, { responseType: 'stream' });
+    return { stream: res.data as unknown as Readable, name: data.name!, mimeType: data.mimeType || 'audio/mpeg', size: Number(data.size) || 0 };
+  } catch (e) {
+    if ((e as { code?: number }).code === 404) return null;
+    throw e;
+  }
+}
+
+/** Borra lo entregado hace más de un día (también lo hace el PC; esto cubre si lleva días apagado). */
+export async function cleanDeliveries(): Promise<number> {
+  const folder = await queueFolder();
+  if (!folder) return 0;
+  const drive = getDriveService();
+  const before = new Date(Date.now() - DAY_MS).toISOString();
+  const res = await drive.files.list({
+    q: `'${folder}' in parents and trashed = false and properties has { key='kind' and value='entrega' } and createdTime < '${before}'`,
+    fields: 'files(id)', pageSize: 500, includeItemsFromAllDrives: true, ...shared,
+  });
+  for (const f of res.data.files || []) await drive.files.delete({ fileId: f.id!, ...shared }).catch(() => {});
+  return res.data.files?.length || 0;
 }
