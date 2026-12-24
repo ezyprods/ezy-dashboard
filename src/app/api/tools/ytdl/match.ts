@@ -27,6 +27,8 @@ export function normalize(s: string): string {
 const VERSIONS = [
   'remix', 'live', 'directo', 'vivo', 'acoustic', 'acustico', 'instrumental', 'karaoke', 'cover', 'reaction', 'reaccion',
   'nightcore', 'sped up', 'speed up', 'slowed', '8d', 'extended', 'mashup', 'tutorial', 'bass boosted', 'acapella', 'type beat', 'edit',
+  'demo', 'teaser', 'trailer', 'preview', 'snippet', 'making of', 'behind the scenes', 'en el estudio', 'session', 'sesion',
+  'version', 'piano', 'strings', 'orchestral',
 ];
 
 function versionsIn(s: string): Set<string> {
@@ -59,13 +61,36 @@ function artistScore(song: Song, c: Candidate): number {
   return has(names[0]) ? 2 : names.slice(1).some(has) ? 1 : 0;
 }
 
+/** Palabras que no cambian la canción. */
+const HARMLESS = new Set(['official', 'oficial', 'audio', 'video', 'lyrics', 'lyric', 'letra', 'feat', 'ft', 'featuring', 'with', 'prod', 'by', 'explicit', 'hq', 'hd', 'mp3', 'm4a', 'visualizer', 'visualiser', 'con', 'music', 'musical', '4k']);
+
+const wordsOf = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+
+/** ¿La subió el propio artista? Su canal, o el que YouTube le crea («Artista - Topic»). */
+function byTheArtist(song: Song, c: Candidate): boolean {
+  const id = (name: string) => wordsOf(name.replace(/ - topic$/i, '')).join('').replace(/(vevo|official|oficial)$/, '');
+  const artists = new Set([song.artist, ...song.artist.split(/,|&| x /i)].map(id).filter(Boolean));
+  // Las colaboraciones firman juntas: «Justice y The Weeknd»
+  return [c.author, ...c.author.split(/,|&| y | and /i)].some((name) => artists.has(id(name)));
+}
+
+/** Palabras del título que no son de la canción («reacción», «así se hizo», el nombre de otro…). */
+function extraWords(song: Song, c: Candidate): number {
+  const known = new Set([...wordsOf(song.track), ...wordsOf(song.artist), ...wordsOf(c.author)]);
+  return wordsOf(c.title).filter((w) => !known.has(w) && !HARMLESS.has(w)).length;
+}
+
 export function scoreCandidate(song: Song, c: Candidate): number {
   let score = 3 * trackOverlap(song, c) + artistScore(song, c) - 2 * versionGap(song, c);
   if (song.seconds && c.seconds) {
     const gap = Math.abs(song.seconds - c.seconds);
     score += gap <= 2 ? 3 : gap <= 5 ? 2 : gap <= 12 ? 1 : gap <= 45 ? -1 : -4;
   }
-  if (/ - topic$/i.test(c.author) || /official audio|audio oficial/i.test(c.title)) score += 0.5;
+  // Sin esto ganaban versiones y vídeos ajenos que duran lo mismo
+  const own = byTheArtist(song, c);
+  if (own) score += 1.5;
+  if (own && (/ - topic$/i.test(c.author) || /official audio|audio oficial/i.test(c.title))) score += 0.5;
+  score -= Math.min(1, 0.25 * extraWords(song, c));
   return score;
 }
 
@@ -77,11 +102,6 @@ export function rankCandidates<T extends Candidate>(song: Song, list: T[]): T[] 
     .sort((a, b) => b.score - a.score)
     .map(({ c }) => c);
 }
-
-/** Palabras que no cambian la canción. */
-const HARMLESS = new Set(['official', 'oficial', 'audio', 'video', 'lyrics', 'lyric', 'letra', 'feat', 'ft', 'featuring', 'with', 'prod', 'by', 'explicit', 'hq', 'hd', 'mp3', 'm4a']);
-
-const wordsOf = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
 
 /**
  * Misma grabación: título, artista, versión y duración (±2 s), firmada por el propio artista y sin
@@ -95,8 +115,7 @@ export function isSameRecording(song: Song, c: Candidate): boolean {
   if (trackOverlap(song, c) !== 1 || versionGap(song, c) !== 0) return false;
   const main = wordsOf(song.artist.split(/,|&| x /i)[0]).join(' ');
   if (wordsOf(c.author.split(/,|&| x /i)[0]).join(' ') !== main) return false;
-  const known = new Set([...wordsOf(song.track), ...wordsOf(song.artist), ...wordsOf(c.author)]);
-  return wordsOf(c.title).every((w) => known.has(w) || HARMLESS.has(w));
+  return extraWords(song, c) === 0;
 }
 
 export function parseDuration(text?: string | null): number | null {

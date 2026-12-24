@@ -19,10 +19,8 @@ export interface Delivery {
   url: string;
 }
 
-export const safeName = (title: string) => title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180) || 'audio';
-
 async function folderOrFail(): Promise<string> {
-  const folder = await queueFolder();
+  const folder = await queueFolder(true);
   if (!folder) throw new Error('Falta la carpeta de descargas en Drive');
   return folder;
 }

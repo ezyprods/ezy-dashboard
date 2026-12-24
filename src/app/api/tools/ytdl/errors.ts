@@ -1,19 +1,21 @@
 /**
  * Dos finales posibles cuando una canción no sale a la primera:
- *  - WaitingError: ahora no se puede, pero se podrá sola (PC apagado, YouTube limitando…).
- *    Queda pedida y el navegador la recoge cuando esté.
+ *  - WaitingError: ahora no se puede, pero se podrá sola (YouTube no se la da al servidor).
+ *    El navegador la graba él mismo (src/lib/browserRecorder.ts) o la recoge cuando esté.
  *  - SongError: no se va a poder por mucho que se insista (vídeo borrado, privado…).
  */
 
 export type WaitReason = 'pc-apagado' | 'limite' | 'trabajando';
 
 export const WAIT_MESSAGES: Record<WaitReason, string> = {
-  'pc-apagado': 'En espera: el PC del estudio está apagado. Se bajará sola en cuanto se encienda.',
-  limite: 'En espera: YouTube está limitando las descargas. Se reintenta sola.',
+  'pc-apagado': 'YouTube no se la da a la plataforma: la baja tu navegador.',
+  limite: 'YouTube está limitando las descargas: la baja tu navegador.',
   trabajando: 'El PC del estudio sigue con ella: es larga o hay cola.',
 };
 
 export class WaitingError extends Error {
+  /** Otros vídeos de la misma canción, por si ese no se puede reproducir fuera de YouTube. */
+  alternatives: string[] = [];
   constructor(public reason: WaitReason, public videoId: string) {
     super(WAIT_MESSAGES[reason]);
   }

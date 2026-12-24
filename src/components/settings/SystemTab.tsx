@@ -101,8 +101,8 @@ export function SystemTab() {
           </Card>
         )}
         {system && (
-          <Card title="Descargador de MP3" ok={!!system.downloader?.ok && system.homeOnline} status={!system.homeOnline ? 'PC del estudio apagado' : system.downloader?.ok ? 'Funciona' : 'Con problemas'}>
-            <p>PC del estudio: <b className="text-text-primary">{system.homeOnline ? 'conectado' : 'sin conexión'}</b></p>
+          <Card title="Descargador de MP3" ok={!!system.downloader?.ok} status={system.downloader?.ok ? 'Funciona' : 'Con problemas'}>
+            <p>{system.homeOnline ? 'El PC del estudio está encendido y las baja más rápido.' : 'El PC del estudio está apagado: cada canción la baja el ordenador que la pide.'}</p>
             {system.downloader?.checkedAt && <p>Última prueba automática: {formatRelativeTime(system.downloader.checkedAt)}</p>}
             {system.downloader && !system.downloader.ok && system.downloader.error && <p className="text-xs break-words line-clamp-3">{system.downloader.error}</p>}
           </Card>

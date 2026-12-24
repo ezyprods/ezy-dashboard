@@ -93,6 +93,26 @@ describe('emparejar canciones', () => {
   });
 });
 
+describe('elegir el vídeo de una canción de Spotify', () => {
+  const v = (videoId: string, title: string, author: string, seconds: number) => ({ videoId, title, author, seconds });
+  const best = (artist: string, track: string, seconds: number, list: ReturnType<typeof v>[]) => rankCandidates({ artist, track, seconds }, list)[0]?.videoId;
+
+  it('prefiere la subida del artista a la de un canal de letras o a la versión de otro', () => {
+    expect(best('ADÉLA', 'Nicole Kidman', 181, [v('ajena', 'ADÉLA - Nicole Kidman (Lyrics)', 'Lost Panda', 181), v('suya', 'Nicole Kidman', 'ADÉLA', 182)])).toBe('suya');
+    expect(best('Lucho RK', 'AIRE', 141, [v('ajena', 'AIRE (Lucho RK)', 'Cheb Ai - Topic', 141), v('suya', 'Lucho RK - AIRE', 'Lucho RK', 143)])).toBe('suya');
+    expect(best('mvrk, Quevedo', 'Otro Hotel', 177, [v('ajena', 'Así hicieron Quevedo y MVRK «Otro Hotel» en el estudio', '7qvdlpgc7', 177), v('suya', 'Otro Hotel', 'mvrk - Topic', 177)])).toBe('suya');
+  });
+
+  it('reconoce el canal de una colaboración', () => {
+    expect(best('Justice, The Weeknd', 'My Only Vice (feat. The Weeknd)', 300, [v('ajena', 'Justice - My Only Vice ft. The Weeknd', 'LatinHype', 300), v('suya', 'Justice & The Weeknd - My Only Vice [Official Audio]', 'Justice y The Weeknd', 300)])).toBe('suya');
+  });
+
+  it('no cambia la canción por otra versión, aunque la suba el artista', () => {
+    expect(best('Ashe', 'Stop The Wedding!', 199, [v('buena', 'Ashe - Stop The Wedding!', 'LatinHype', 200), v('maqueta', 'Ashe - Stop The Wedding! (Original Piano Demo)', 'Ashe', 199)])).toBe('buena');
+    expect(best('Taylor Swift', 'Patient Zero', 226, [v('buena', 'Taylor Swift - Patient Zero (Official Audio)', ' Too Much Music', 226), v('piano', 'Patient Zero (Piano Version)', 'Taylor Swift', 227)])).toBe('buena');
+  });
+});
+
 describe('respuestas de YouTube', () => {
   it('lee los dos formatos y no repite vídeos', () => {
     const videos = collectVideos({ a: [

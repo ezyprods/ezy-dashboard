@@ -15,7 +15,8 @@ import { findSongOnYouTube, searchVideos, videoInfo, videoUrl } from './youtube'
  * La única forma en que el descargador consigue una canción. Todo archivo se descodifica entero y
  * se compara con la duración del original antes de entregarlo (verify.ts): nunca sale cortado.
  *
- * YouTube:    PC del estudio → servidor → la misma grabación en SoundCloud → en espera.
+ * YouTube:    PC del estudio, si está → servidor → la misma grabación en SoundCloud → `espera`:
+ *             la consigue el navegador de quien la pide (src/lib/browserRecorder.ts), sin otro ordenador.
  * SoundCloud: servidor → YouTube si allí está protegida o solo hay un fragmento.
  * Spotify:    no da el audio; se busca la misma canción en YouTube y sigue el mismo camino.
  */
@@ -35,6 +36,8 @@ export interface SongResult {
 }
 
 export interface Hooks {
+  /** Como si el PC del estudio no existiera: para comprobar que todo funciona sin él. */
+  skipHome?: boolean;
   onProgress?: (percent: number) => void;
 }
 
@@ -122,10 +125,10 @@ async function fromHome(file: HomeFile, options: AudioProcessOptions): Promise<S
 
 /** Un vídeo de YouTube. Lanza WaitingError si ahora no se puede y SongError si no se va a poder nunca. */
 export async function downloadVideo(videoId: string, options: AudioProcessOptions, hooks: Hooks = {}): Promise<SongResult> {
-  const ready = await findReady(videoId);
+  const ready = hooks.skipHome ? null : await findReady(videoId);
   if (ready) return fromHome(ready, options);
 
-  const home = await homeStatus();
+  const home = hooks.skipHome ? { online: false, limitedUntil: null } : await homeStatus();
   let reason: WaitReason = home.online ? 'limite' : 'pc-apagado';
   let homeFailed = false; // falló por algo que no se arregla esperando
   if (home.online && !home.limitedUntil) {
@@ -151,7 +154,8 @@ export async function downloadVideo(videoId: string, options: AudioProcessOption
     if (permanent) throw new SongError(permanent);
     if (homeFailed && !isBotCheck(message)) throw e;
   }
-  await enqueue(videoId);
+  // Dejarla pedida es un extra: si Drive falla, el navegador la consigue igual
+  if (!hooks.skipHome) await enqueue(videoId).catch((e) => console.warn(`[ytdl] no se pudo dejar pedida ${videoId}:`, errMsg(e)));
   throw new WaitingError(reason, videoId);
 }
 
@@ -214,6 +218,11 @@ export async function getSong(req: SongRequest, options: AudioProcessOptions, ho
     } catch (e) {
       console.warn(`[ytdl] alternativa en SoundCloud, «${req.title}»:`, errMsg(e));
     }
+  }
+  if (failure instanceof WaitingError) {
+    const { videoId } = failure;
+    const others = req.source === 'youtube' && song.artist ? (await findSongOnYouTube(song).catch(() => [])).slice(0, 3).map((v) => v.videoId) : videoIds;
+    failure.alternatives = others.filter((id) => id !== videoId);
   }
   throw failure;
 }

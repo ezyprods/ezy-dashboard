@@ -8,10 +8,14 @@ export interface SongRequestBody {
   seconds?: number | null;
   thumbnail?: string;
   videoId?: string;
+  /** Otros vídeos de la misma canción, por si YouTube no deja reproducir ese fuera de su web. */
+  alternatives?: string[];
   format?: string;
   quality?: string;
   normalize?: boolean;
   trimSilence?: boolean;
+  /** Sin usar el PC del estudio aunque esté encendido (se activa con ?sinpc=1, para comprobarlo). */
+  sinPc?: boolean;
 }
 
 export interface ReadySong {
@@ -27,7 +31,7 @@ export interface ReadySong {
 
 export type SongOutcome =
   | { tipo: 'listo'; song: ReadySong }
-  | { tipo: 'espera'; motivo: string; mensaje: string; videoId: string; titulo?: string; miniatura?: string };
+  | { tipo: 'espera'; motivo: string; mensaje: string; videoId: string; alternativas?: string[]; titulo?: string; miniatura?: string };
 
 export interface SongProgress { progreso: number; titulo?: string; miniatura?: string }
 
@@ -74,19 +78,52 @@ export async function requestSong(body: SongRequestBody, onProgress?: (p: SongPr
 const EXPIRES_MS = 20 * 3_600_000;
 export const isExpired = (song: ReadySong) => Date.now() - song.at > EXPIRES_MS;
 
+export const safeName = (title: string) => title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180) || 'audio';
+
 /** Lo que puede tardar Drive en empezar a entregar (medido: 0,4-0,9 s; margen para conexiones lentas). */
 const BETWEEN_SAVES_MS = 4000;
 let turn: Promise<unknown> = Promise.resolve();
 
-/** Baja el archivo de Drive a Descargas. De una en una: si se pide otra antes de que empiece, el navegador anula la primera. */
-export function saveToDownloads(song: ReadySong): Promise<void> {
-  const saved = turn.then(() => {
-    const a = document.createElement('a');
-    a.href = song.enlace;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  });
-  turn = saved.then(() => sleep(BETWEEN_SAVES_MS));
+/** Guarda en Descargas. De una en una: si se pide otra antes de que empiece, el navegador anula la primera. */
+function oneAtATime(start: () => void | Promise<void>): Promise<void> {
+  const saved = turn.then(start);
+  turn = saved.catch(() => {}).then(() => sleep(BETWEEN_SAVES_MS));
   return saved;
+}
+
+function clickLink(href: string, name?: string) {
+  const a = document.createElement('a');
+  a.href = href;
+  if (name) a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/**
+ * Baja una dirección en un marco oculto, sin mover la página: se puede estar grabando otra canción
+ * (browserRecorder.ts). Si en vez de un archivo llega una página de error, el marco la carga y se sabe.
+ */
+function hiddenDownload(href: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe') as HTMLIFrameElement & { credentialless: boolean };
+    frame.credentialless = true; // la página va aislada (COEP)
+    frame.hidden = true;
+    frame.src = href;
+    frame.onload = () => { frame.remove(); reject(new Error('Drive no ha entregado el archivo. Inténtalo de nuevo.')); };
+    document.body.appendChild(frame);
+    setTimeout(resolve, BETWEEN_SAVES_MS);
+    setTimeout(() => frame.remove(), 120_000);
+  });
+}
+
+/** El archivo que ha preparado la plataforma, directo desde Drive. */
+export const saveToDownloads = (song: ReadySong) =>
+  oneAtATime(() => ('credentialless' in HTMLIFrameElement.prototype ? hiddenDownload(song.enlace) : clickLink(song.enlace)));
+
+/** Un archivo hecho en este ordenador. */
+export async function saveBlobToDownloads(blob: Blob, name: string): Promise<void> {
+  const href = URL.createObjectURL(blob);
+  await oneAtATime(() => clickLink(href, name));
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }

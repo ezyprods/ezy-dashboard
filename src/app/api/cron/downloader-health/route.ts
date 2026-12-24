@@ -19,7 +19,8 @@ export const maxDuration = 300;
  *
  * Solo avisa cuando deja de funcionar: crea un evento en el Google Calendar del estudio (alerta en
  * el móvil y email de Google) con el motivo y qué hacer. Mientras siga roto no repite el aviso;
- * cuando vuelve a ir, se rearma. Que el PC esté apagado a esa hora es normal; varios días, no.
+ * cuando vuelve a ir, se rearma. El PC del estudio solo acelera: apagado no es una avería, porque las
+ * canciones las consigue el navegador de quien las pide (src/lib/browserRecorder.ts).
  *
  * No gasta Fast Origin Transfer: el audio de prueba nunca sale de la función.
  * Estado en Drive: 00_SISTEMA/estado-descargador.json.
@@ -30,7 +31,6 @@ export const maxDuration = 300;
 const TEST_VIDEOS = ['4m2536t8BWM', 'ydYrkD4Yrdo', 'milTeheabu0'];
 const TEST_SOUNDCLOUD = 'https://soundcloud.com/forss/flickermood';
 const TEST_SPOTIFY = 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT';
-const MAX_DAYS_OFF = 4;
 const STATE_FILE = 'estado-descargador.json';
 const FOLDER_NAME = '00_SISTEMA';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -81,14 +81,6 @@ async function writeState(id: string, state: HealthState) {
   });
 }
 
-/** Lo que hay que hacer, según el motivo del fallo. */
-function advice(error: string): string {
-  if (/PC del estudio/i.test(error)) {
-    return 'Las canciones de YouTube y Spotify se bajan con el PC del estudio. Enciéndelo e inicia sesión en Windows: lo que esté en espera se bajará solo. Si está encendido, pídele a Claude que mire scripts/home-downloader.log.';
-  }
-  return 'Pídele a Claude que lo revise con este error.';
-}
-
 async function notify(error: string) {
   const start = new Date(Date.now() + 5 * 60 * 1000);
   const end = new Date(start.getTime() + 15 * 60 * 1000);
@@ -96,7 +88,7 @@ async function notify(error: string) {
     calendarId: process.env.GOOGLE_CALENDAR_ID || 'primary',
     requestBody: {
       summary: '⚠️ El descargador de MP3 ha dejado de funcionar',
-      description: `${advice(error)}\n\nError: ${error.slice(0, 800)}\n\n(Aviso automático de EZY. No se repetirá hasta que vuelva a funcionar y se rompa otra vez.)`,
+      description: `Pídele a Claude que lo revise con este error.\n\nError: ${error.slice(0, 800)}\n\n(Aviso automático de EZY. No se repetirá hasta que vuelva a funcionar y se rompa otra vez.)`,
       start: { dateTime: start.toISOString(), timeZone: TIME_ZONE },
       end: { dateTime: end.toISOString(), timeZone: TIME_ZONE },
       reminders: {
@@ -136,8 +128,6 @@ async function checkAll(): Promise<{ errors: string[]; limited: boolean; pc: boo
     home.online ? problem('YouTube', () => downloadVideo(TEST_VIDEOS[new Date().getUTCDate() % TEST_VIDEOS.length], options)) : null,
   ]);
   const errors = results.filter((r): r is string => !!r && !['limite', 'trabajando', 'pc-apagado'].includes(r));
-  const daysOff = home.lastSeen ? (Date.now() - home.lastSeen) / 86_400_000 : Infinity;
-  if (daysOff > MAX_DAYS_OFF) errors.push(`El PC del estudio lleva ${Number.isFinite(daysOff) ? `${Math.floor(daysOff)} días` : 'mucho'} sin conectarse`);
   return { errors, limited: results.includes('limite'), pc: home.online };
 }
 
@@ -152,7 +142,6 @@ export async function GET(request: Request) {
     const id = await stateFileId();
     const previous = await readState(id).catch(() => ({ ok: true } as HealthState));
     const now = new Date().toISOString();
-    if (check.limited && previous.limited) check.errors.push('YouTube lleva más de un día limitando las descargas del PC del estudio');
     const error = check.errors.join(' | ');
 
     if (!error) {

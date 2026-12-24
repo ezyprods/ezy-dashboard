@@ -34,12 +34,15 @@ async function list(q: string) {
   return res.data.files || [];
 }
 
-/** La carpeta la crea el programa del PC; si no existe, nunca se ha instalado. */
-export async function queueFolder(): Promise<string | null> {
+/** La carpeta la crea el programa del PC. `create`: hacerla si falta, porque ahí se dejan también las entregas. */
+export async function queueFolder(create = false): Promise<string | null> {
   if (folderId) return folderId;
   const [system] = await list(`'${DRIVE_ROOT_FOLDER_ID}' in parents and name = '00_SISTEMA'`);
   const [folder] = system ? await list(`'${system.id}' in parents and name = '${QUEUE_NAME}'`) : [];
-  folderId = folder?.id || null;
+  if (!folder && system && create) {
+    const made = await getDriveService().files.create({ requestBody: { name: QUEUE_NAME, mimeType: 'application/vnd.google-apps.folder', parents: [system.id!] }, fields: 'id', ...shared });
+    folderId = made.data.id || null;
+  } else folderId = folder?.id || null;
   return folderId;
 }
 

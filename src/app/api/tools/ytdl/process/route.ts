@@ -1,5 +1,6 @@
 import { requireStudioOrPortalTool } from '@/lib/routeAuth';
-import { publishCopy, publishDelivery, safeName } from '../deliver';
+import { safeName } from '@/lib/songDownload';
+import { publishCopy, publishDelivery } from '../deliver';
 import { SongError, WaitingError, isBotCheck, permanentReason } from '../errors';
 import { expandLink, parseLink } from '../links';
 import { cleanVideoTitle } from '../match';
@@ -84,7 +85,7 @@ export async function POST(req: Request) {
         song = await describe(body);
         progress(12);
         send({ tipo: 'progreso', progreso: percent, titulo: song.title, miniatura: song.thumbnail });
-        const result = await getSong(song, options, { onProgress: (p) => progress(12 + p * 0.75) });
+        const result = await getSong(song, options, { skipHome: body.sinPc === true, onProgress: (p) => progress(12 + p * 0.75) });
         progress(90);
         const name = `${safeName(song.title)}.${result.audio?.format || 'mp3'}`;
         const delivery = result.drive ? await publishCopy(result.drive.id, name) : await publishDelivery(result.audio!.buffer, name, result.audio!.mimeType);
@@ -94,7 +95,7 @@ export async function POST(req: Request) {
       } catch (e) {
         const raw = e instanceof Error ? e.message : String(e);
         if (e instanceof WaitingError) {
-          send({ tipo: 'espera', motivo: e.reason, mensaje: raw, videoId: e.videoId, titulo: song?.title, miniatura: song?.thumbnail });
+          send({ tipo: 'espera', motivo: e.reason, mensaje: raw, videoId: e.videoId, alternativas: e.alternatives, titulo: song?.title, miniatura: song?.thumbnail });
         } else {
           console.error('[ytdl/process]', text(body.url), raw);
           const permanent = e instanceof SongError ? raw : isBotCheck(raw) ? null : permanentReason(raw);
