@@ -13,6 +13,11 @@ describe('EZY Descargas', () => {
     expect(installer.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
   });
 
+  it('el instalador abre el Node que ha bajado, no otro que haya en el ordenador', () => {
+    expect(installer).toContain('"%DIR%\\node.exe" ayudante.mjs --instalar');
+    expect(installer).not.toMatch(/^node(\.exe)? /m);
+  });
+
   it('el programa se puede abrir y entiende a la web', () => {
     execFileSync(process.execPath, ['--check', 'public/descargas/ayudante.mjs']);
     const api = (text: string) => text.match(/const API = (\d+);/)?.[1];

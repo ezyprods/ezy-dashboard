@@ -28,7 +28,7 @@ del node.zip
 :ayudante
 "%SYS%\curl.exe" -fsSL --retry 5 --retry-delay 2 -o ayudante.nuevo.mjs "%WEB%/descargas/ayudante.mjs" || goto fallo
 move /y ayudante.nuevo.mjs ayudante.mjs >nul || goto fallo
-node.exe ayudante.mjs --instalar || goto fallo
+"%DIR%\node.exe" ayudante.mjs --instalar || goto fallo
 exit /b 0
 
 :fallo
