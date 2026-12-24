@@ -38,6 +38,8 @@ export interface SongResult {
 export interface Hooks {
   /** Como si el PC del estudio no existiera: para comprobar que todo funciona sin él. */
   skipHome?: boolean;
+  /** El navegador que la pide la sabe grabar: no hace falta dejársela pedida al PC para cuando se encienda. */
+  browserRecords?: boolean;
   onProgress?: (percent: number) => void;
 }
 
@@ -155,7 +157,7 @@ export async function downloadVideo(videoId: string, options: AudioProcessOption
     if (homeFailed && !isBotCheck(message)) throw e;
   }
   // Dejarla pedida es un extra: si Drive falla, el navegador la consigue igual
-  if (!hooks.skipHome) await enqueue(videoId).catch((e) => console.warn(`[ytdl] no se pudo dejar pedida ${videoId}:`, errMsg(e)));
+  if (!hooks.skipHome && !hooks.browserRecords) await enqueue(videoId).catch((e) => console.warn(`[ytdl] no se pudo dejar pedida ${videoId}:`, errMsg(e)));
   throw new WaitingError(reason, videoId);
 }
 

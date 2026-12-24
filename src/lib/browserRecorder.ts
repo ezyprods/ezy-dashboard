@@ -158,9 +158,21 @@ export async function openRecorder(holder: () => HTMLElement | null, onClose: ()
   const hush = (e: Event) => { if (sink && e.target instanceof HTMLMediaElement) { e.target.pause(); onHush?.(); } };
   document.addEventListener('play', hush, true);
 
+  // Que el ordenador no se suspenda a mitad de una lista larga
+  let awake: WakeLockSentinel | null = null;
+  const stayAwake = async () => {
+    if (closed || document.hidden || (awake && !awake.released)) return;
+    const lock = await navigator.wakeLock?.request('screen').catch(() => null);
+    if (closed) lock?.release().catch(() => {});
+    else awake = lock ?? null;
+  };
+  document.addEventListener('visibilitychange', stayAwake);
+
   const close = () => {
     if (closed) return;
     closed = true;
+    document.removeEventListener('visibilitychange', stayAwake);
+    awake?.release().catch(() => {});
     abort?.(new RecordError('parado', 'Has dejado de compartir la pestaña.'));
     stream.getTracks().forEach((t) => t.stop());
     document.removeEventListener('play', hush, true);
@@ -169,6 +181,7 @@ export async function openRecorder(holder: () => HTMLElement | null, onClose: ()
     onClose();
   };
   stream.getTracks().forEach((t) => t.addEventListener('ended', close));
+  stayAwake();
 
   const take = async (videoId: string, onTime?: (seconds: number, total: number) => void): Promise<Recording> => {
     const yt = await loadApi();

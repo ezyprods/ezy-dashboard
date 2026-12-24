@@ -1,4 +1,5 @@
 /** Pide una canción al descargador y la guarda. Lo usan la página del descargador y el acceso rápido del inicio. */
+import { canRecordHere } from './browserRecorder';
 
 export interface SongRequestBody {
   url: string;
@@ -64,7 +65,7 @@ export async function readSongStream(body: ReadableStream<Uint8Array>, onProgres
 export async function requestSong(body: SongRequestBody, onProgress?: (p: SongProgress) => void, tries = 3): Promise<SongOutcome> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const res = await fetch('/api/tools/ytdl/process', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await fetch('/api/tools/ytdl/process', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, graba: canRecordHere() }) });
       if (res.status === 401) throw new DefinitiveError('Tu sesión ha caducado. Recarga la página y vuelve a entrar.');
       if (!res.ok || !res.body) throw new Error('El servidor no responde. Inténtalo de nuevo en un momento.');
       return await readSongStream(res.body, onProgress);

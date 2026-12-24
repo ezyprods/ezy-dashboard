@@ -85,7 +85,7 @@ export async function POST(req: Request) {
         song = await describe(body);
         progress(12);
         send({ tipo: 'progreso', progreso: percent, titulo: song.title, miniatura: song.thumbnail });
-        const result = await getSong(song, options, { skipHome: body.sinPc === true, onProgress: (p) => progress(12 + p * 0.75) });
+        const result = await getSong(song, options, { skipHome: body.sinPc === true, browserRecords: body.graba === true, onProgress: (p) => progress(12 + p * 0.75) });
         progress(90);
         const name = `${safeName(song.title)}.${result.audio?.format || 'mp3'}`;
         const delivery = result.drive ? await publishCopy(result.drive.id, name) : await publishDelivery(result.audio!.buffer, name, result.audio!.mimeType);
