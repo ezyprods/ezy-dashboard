@@ -68,6 +68,22 @@ describe('emparejar canciones', () => {
     expect(isSameRecording({ ...columbia, seconds: null }, { title: 'Columbia', author: 'Quevedo', seconds: 186 })).toBe(false);
   });
 
+  it.each([
+    ['Linkin Park', 'Numb', 188, 'Linkin Park - Numb (SRY4U FLIP)', 'LINKIN PARK, SRY4U', 189],
+    ['Evanescence', 'Bring Me To Life', 236, 'SAIYAN MENTALITY V1 Bring Me To Life - Evanescence X Goku', 'Jonas', 234],
+    ['Coldplay', 'Yellow', 267, 'Coldplay - Yellow (danzen Hard Techno Bootleg)', 'danzen_dj', 266],
+    ['Emilia', 'BODYPAINTING', 153, 'bodypainting x paparazzi', 'Emilia, Lady Gaga', 152],
+    ['Red Hot Chili Peppers', 'Californication', 330, 'Californication', 'Red Hot Chili Peppers Experience', 328],
+    ['Maluma, Shakira', 'AGUA', 191, 'Maluma - Agua de Jamaica', 'Music 7/7', 191],
+  ])('no confunde %s - %s con otra versión de la misma duración', (artist, track, seconds, title, author, length) => {
+    expect(isSameRecording({ artist, track, seconds }, { title, author, seconds: length })).toBe(false);
+  });
+
+  it('acepta la canción subida por su artista', () => {
+    expect(isSameRecording({ artist: 'Flo Rida, T-Pain', track: 'Low (feat. T-Pain)', seconds: 231 }, { title: 'Low (feat T-Pain)', author: 'Flo Rida', seconds: 231 })).toBe(true);
+    expect(isSameRecording({ artist: 'Ñengo Flow', track: 'Baby Lover', seconds: 195 }, { title: 'Baby Lover (Official Audio)', author: 'Nengo Flow', seconds: 195 })).toBe(true);
+  });
+
   it('limpia títulos sin comerse letras', () => {
     expect(cleanVideoTitle('Hello Baby (Video Oficial)', 'AmoryOdio')).toBe('AmoryOdio - Hello Baby');
     expect(cleanVideoTitle('Quevedo - Columbia (Official Audio)', 'Quevedo')).toBe('Quevedo - Columbia');

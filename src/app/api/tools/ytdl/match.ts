@@ -78,18 +78,25 @@ export function rankCandidates<T extends Candidate>(song: Song, list: T[]): T[] 
     .map(({ c }) => c);
 }
 
+/** Palabras que no cambian la canción. */
+const HARMLESS = new Set(['official', 'oficial', 'audio', 'video', 'lyrics', 'lyric', 'letra', 'feat', 'ft', 'featuring', 'with', 'prod', 'by', 'explicit', 'hq', 'hd', 'mp3', 'm4a']);
+
+const wordsOf = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+
 /**
- * Misma grabación casi con seguridad: mismo título, mismo artista, misma versión y la misma
- * duración (±2 s). Es la exigencia para cambiar de plataforma sin preguntar.
+ * Misma grabación: título, artista, versión y duración (±2 s), firmada por el propio artista y sin
+ * una palabra de más en el título. Es la exigencia para cambiar de plataforma sin preguntar.
+ *
+ * Medido con 200 canciones: sin las dos últimas condiciones, más de la mitad de las «iguales» eran
+ * remixes, versiones aceleradas o imitaciones con la misma duración («Numb (SRY4U FLIP)»).
  */
 export function isSameRecording(song: Song, c: Candidate): boolean {
-  return Boolean(
-    song.artist && song.seconds && c.seconds
-    && Math.abs(song.seconds - c.seconds) <= 2
-    && trackOverlap(song, c) === 1
-    && artistScore(song, c) === 2
-    && versionGap(song, c) === 0,
-  );
+  if (!song.artist || !song.seconds || !c.seconds || Math.abs(song.seconds - c.seconds) > 2) return false;
+  if (trackOverlap(song, c) !== 1 || versionGap(song, c) !== 0) return false;
+  const main = wordsOf(song.artist.split(/,|&| x /i)[0]).join(' ');
+  if (wordsOf(c.author.split(/,|&| x /i)[0]).join(' ') !== main) return false;
+  const known = new Set([...wordsOf(song.track), ...wordsOf(song.artist), ...wordsOf(c.author)]);
+  return wordsOf(c.title).every((w) => known.has(w) || HARMLESS.has(w));
 }
 
 export function parseDuration(text?: string | null): number | null {
